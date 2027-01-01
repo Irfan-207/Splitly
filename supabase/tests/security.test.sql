@@ -5,7 +5,7 @@ begin;
 
 set local search_path = public, extensions, auth;
 
-select plan(29);
+select plan(39);
 
 insert into auth.users (
   id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -40,7 +40,7 @@ insert into public.expenses (
 ) values (
   '30000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001',
   '10000000-0000-0000-0000-000000000001', 'Seed expense', 1000,
-  '10000000-0000-0000-0000-000000000001', current_date, 'Food', 'exact'
+  '10000000-0000-0000-0000-000000000002', current_date, 'Food', 'exact'
 );
 insert into public.expense_participants (expense_id, user_id, share_paisa) values
   ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 500),
@@ -250,6 +250,26 @@ select throws_ok(
   'new row violates row-level security policy for table "settlements"',
   'receiver cannot create a settlement on behalf of the payer'
 );
+select throws_ok(
+  $$update public.settlements
+    set status = 'confirmed', confirmed_by = auth.uid(), confirmed_at = now()
+    where id = '50000000-0000-0000-0000-000000000001'$$,
+  '42501',
+  'permission denied for table settlements',
+  'receiver cannot bypass checked confirmation through direct table update'
+);
+select throws_ok(
+  $$delete from public.settlements
+    where id = '50000000-0000-0000-0000-000000000001'$$,
+  '42501',
+  'permission denied for table settlements',
+  'receiver cannot bypass synchronized settlement deletion'
+);
+select is(
+  (select status from public.settlements where id = '50000000-0000-0000-0000-000000000001'),
+  'pending',
+  'direct update leaves the pending settlement unchanged'
+);
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001', true);
 select set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 select throws_ok(
@@ -257,14 +277,6 @@ select throws_ok(
   'P0001',
   'Settlement not found or unavailable for confirmation',
   'payer cannot confirm their own settlement'
-);
-update public.settlements
-set status = 'confirmed', confirmed_by = auth.uid(), confirmed_at = now()
-where id = '50000000-0000-0000-0000-000000000001';
-select is(
-  (select status from public.settlements where id = '50000000-0000-0000-0000-000000000001'),
-  'pending',
-  'payer direct confirmation is blocked by settlement RLS'
 );
 
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001', true);
@@ -284,14 +296,55 @@ select throws_ok(
   $$insert into public.settlements (
     id, group_id, created_by, from_user_id, to_user_id, amount_paisa, method, settled_on
   ) values (
+    '50000000-0000-0000-0000-000000000006',
+    '20000000-0000-0000-0000-000000000001',
+    auth.uid(), auth.uid(), '10000000-0000-0000-0000-000000000002',
+    151, 'Cash', current_date
+  )$$,
+  'P0001',
+  'Settlement amount exceeds the outstanding amount',
+  'payer cannot exceed the remaining amount after a partial pending settlement'
+);
+select lives_ok(
+  $$insert into public.settlements (
+    id, group_id, created_by, from_user_id, to_user_id, amount_paisa, method, settled_on
+  ) values (
+    '50000000-0000-0000-0000-000000000004',
+    '20000000-0000-0000-0000-000000000001',
+    auth.uid(), auth.uid(), '10000000-0000-0000-0000-000000000002',
+    150, 'Cash', current_date
+  )$$,
+  'payer can record a second partial settlement up to the exact remaining amount'
+);
+select is(
+  (select sum(amount_paisa) from public.settlements
+   where group_id = '20000000-0000-0000-0000-000000000001'
+     and from_user_id = '10000000-0000-0000-0000-000000000001'
+     and to_user_id = '10000000-0000-0000-0000-000000000002'
+     and status = 'pending'),
+  500::numeric,
+  'multiple pending settlements cannot reserve more than the outstanding debt'
+);
+select throws_ok(
+  $$insert into public.settlements (
+    id, group_id, created_by, from_user_id, to_user_id, amount_paisa, method, settled_on
+  ) values (
     '50000000-0000-0000-0000-000000000003',
     '20000000-0000-0000-0000-000000000001',
     auth.uid(), auth.uid(), '10000000-0000-0000-0000-000000000003',
     100, 'Cash', current_date
   )$$,
-  '42501',
-  'new row violates row-level security policy for table "settlements"',
+  'P0001',
+  'Both settlement participants must belong to the group',
   'payer cannot create a settlement to a non-member'
+);
+select lives_ok(
+  $$select public.delete_settlement('50000000-0000-0000-0000-000000000002')$$,
+  'payer can cancel a pending settlement through the locked delete function'
+);
+select lives_ok(
+  $$select public.delete_settlement('50000000-0000-0000-0000-000000000004')$$,
+  'payer can cancel a second pending settlement through the locked delete function'
 );
 
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000004', true);
@@ -306,6 +359,19 @@ select is(
 );
 select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000002', true);
 select set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select throws_ok(
+  $$insert into public.settlements (
+    id, group_id, created_by, from_user_id, to_user_id, amount_paisa, method, settled_on
+  ) values (
+    '50000000-0000-0000-0000-000000000007',
+    '20000000-0000-0000-0000-000000000001',
+    auth.uid(), auth.uid(), '10000000-0000-0000-0000-000000000001',
+    1, 'Cash', current_date
+  )$$,
+  'P0001',
+  'Settlement direction does not match outstanding balances',
+  'a group member cannot record a settlement in the wrong balance direction'
+);
 select public.confirm_settlement('50000000-0000-0000-0000-000000000001');
 select is(
   (select status from public.settlements where id = '50000000-0000-0000-0000-000000000001'),
@@ -316,6 +382,27 @@ select is(
   (select confirmed_by from public.settlements where id = '50000000-0000-0000-0000-000000000001'),
   '10000000-0000-0000-0000-000000000002'::uuid,
   'confirmation records the receiving user'
+);
+select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000001', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
+select lives_ok(
+  $$insert into public.settlements (
+    id, group_id, created_by, from_user_id, to_user_id, amount_paisa, method, settled_on
+  ) values (
+    '50000000-0000-0000-0000-000000000005',
+    '20000000-0000-0000-0000-000000000001',
+    auth.uid(), auth.uid(), '10000000-0000-0000-0000-000000000002',
+    250, 'Cash', current_date
+  )$$,
+  'payer can record the full remaining settlement amount'
+);
+select set_config('request.jwt.claim.sub', '10000000-0000-0000-0000-000000000002', true);
+select set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000002","role":"authenticated"}', true);
+select public.confirm_settlement('50000000-0000-0000-0000-000000000005');
+select is(
+  (select status from public.settlements where id = '50000000-0000-0000-0000-000000000005'),
+  'confirmed',
+  'receiver can confirm a full settlement after partial settlement history'
 );
 
 select * from finish();

@@ -447,10 +447,9 @@ export async function createSettlement(
 }
 
 export async function deleteSettlement(settlementId: string): Promise<void> {
-  const { error } = await requireSupabaseClient()
-    .from('settlements')
-    .delete()
-    .eq('id', settlementId)
+  const { error } = await requireSupabaseClient().rpc('delete_settlement', {
+    p_settlement_id: settlementId,
+  })
   if (error) throw error
 }
 

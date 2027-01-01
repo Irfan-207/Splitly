@@ -192,6 +192,40 @@ export function pendingSettlementAmount(
   return toSafePaisa(total, 'Pending settlement total')
 }
 
+export function availableSettlementAmount(
+  expenses: Expense[],
+  settlements: Settlement[],
+  groupId: string,
+  from: string,
+  to: string,
+): Paisa {
+  if (!from || !to || from === to) return 0
+
+  const balances = calculateBalances(expenses, settlements, groupId)
+  const fromBalance = BigInt(balances.get(from) || 0)
+  const toBalance = BigInt(balances.get(to) || 0)
+  if (fromBalance >= 0n || toBalance <= 0n) return 0
+
+  let pendingFrom = 0n
+  let pendingTo = 0n
+  settlements.forEach((settlement) => {
+    if (settlement.groupId !== groupId || settlement.status !== 'pending') return
+    if (settlement.from === from) {
+      assertPositivePaisa(settlement.amount, `Settlement "${settlement.id}" amount`)
+      pendingFrom += BigInt(settlement.amount)
+    }
+    if (settlement.to === to) {
+      assertPositivePaisa(settlement.amount, `Settlement "${settlement.id}" amount`)
+      pendingTo += BigInt(settlement.amount)
+    }
+  })
+
+  const available = [-fromBalance - pendingFrom, toBalance - pendingTo].reduce((minimum, amount) =>
+    amount < minimum ? amount : minimum,
+  )
+  return toSafePaisa(available > 0n ? available : 0n, 'Available settlement amount')
+}
+
 export function applyPendingSettlementsToSuggestions(
   suggestions: { from: string; to: string; amount: Paisa }[],
   settlements: Settlement[],

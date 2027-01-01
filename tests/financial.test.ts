@@ -3,6 +3,7 @@ import type { Expense, Settlement } from '../src/types'
 import {
   calculateBalances,
   applyPendingSettlementsToSuggestions,
+  availableSettlementAmount,
   migrateLegacySettlementGroups,
   pairwiseBalance,
   simplifyDebts,
@@ -285,6 +286,62 @@ describe('balances, settlements, and debt simplification', () => {
     expect(suggestions).toEqual([
       { from: 'maya', to: 'me', pendingAmount: 100, remainingAmount: 0 },
     ])
+  })
+
+  it('limits settlement amounts to the outstanding debtor and creditor balances', () => {
+    expect(availableSettlementAmount([expense()], [], 'trip', 'maya', 'me')).toBe(50)
+    expect(availableSettlementAmount([expense()], [], 'trip', 'me', 'maya')).toBe(0)
+    expect(availableSettlementAmount([expense()], [], 'trip', 'maya', 'stranger')).toBe(0)
+  })
+
+  it('subtracts all pending sends and receipts before allowing another partial settlement', () => {
+    const pending = [
+      settlement({ id: 'pending-1', from: 'maya', to: 'me', amount: 15, status: 'pending' }),
+      settlement({ id: 'pending-2', from: 'maya', to: 'me', amount: 10, status: 'pending' }),
+      settlement({
+        id: 'other-group',
+        groupId: 'home',
+        from: 'maya',
+        to: 'me',
+        amount: 40,
+        status: 'pending',
+      }),
+    ]
+
+    expect(availableSettlementAmount([expense()], pending, 'trip', 'maya', 'me')).toBe(25)
+    expect(availableSettlementAmount([expense()], pending, 'trip', 'me', 'maya')).toBe(0)
+  })
+
+  it('reserves recipient credit for pending payments from other debtors', () => {
+    const expenses = [
+      expense({
+        id: 'me-paid',
+        amount: 100,
+        participants: ['me', 'maya'],
+        shares: [
+          { personId: 'me', amount: 0 },
+          { personId: 'maya', amount: 100 },
+        ],
+      }),
+      expense({
+        id: 'nabila-paid',
+        amount: 100,
+        paidBy: 'nabila',
+        participants: ['nabila', 'arif'],
+        shares: [
+          { personId: 'nabila', amount: 0 },
+          { personId: 'arif', amount: 100 },
+        ],
+      }),
+    ]
+    const pending = settlement({
+      from: 'arif',
+      to: 'me',
+      amount: 80,
+      status: 'pending',
+    })
+
+    expect(availableSettlementAmount(expenses, [pending], 'trip', 'maya', 'me')).toBe(20)
   })
 
   it('migrates only settlements whose members identify exactly one group', () => {

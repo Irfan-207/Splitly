@@ -568,6 +568,10 @@ begin
   if not exists (select 1 from public.group_members where group_id = p_group_id and user_id = p_paid_by) then
     raise exception 'The payer must be a member of the selected group';
   end if;
+  perform 1 from public.groups where id = p_group_id for update;
+  if not found then
+    raise exception 'You must be a group member to create an expense';
+  end if;
   if p_title is null or length(trim(p_title)) not between 1 and 160
     or p_amount_paisa is null or p_amount_paisa not between 1 and 9007199254740991 then
     raise exception 'Enter a description and a positive expense amount';
@@ -700,16 +704,117 @@ as $$
 declare
   expense_group uuid;
   expense_creator uuid;
+  locked_group uuid;
 begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
   select group_id, created_by into expense_group, expense_creator
-  from public.expenses where id = p_expense_id for update;
+  from public.expenses where id = p_expense_id;
   if not found then
     raise exception 'Expense not found';
   end if;
-  if auth.uid() is null or (expense_creator <> auth.uid() and not public.is_group_admin(expense_group)) then
+  if expense_creator <> auth.uid() and not public.is_group_admin(expense_group) then
+    raise exception 'You are not allowed to delete this expense';
+  end if;
+
+  perform 1 from public.groups where id = expense_group for update;
+  if not found then
+    raise exception 'Expense not found';
+  end if;
+  locked_group := expense_group;
+
+  select group_id, created_by into expense_group, expense_creator
+  from public.expenses where id = p_expense_id for update;
+  if not found or expense_group is distinct from locked_group then
+    raise exception 'Expense not found';
+  end if;
+  if expense_creator <> auth.uid() and not public.is_group_admin(expense_group) then
     raise exception 'You are not allowed to delete this expense';
   end if;
   delete from public.expenses where id = p_expense_id;
+end;
+$$;
+
+create or replace function public.assert_settlement_amount_valid(
+  p_group_id uuid,
+  p_from_user_id uuid,
+  p_to_user_id uuid,
+  p_amount_paisa bigint,
+  p_exclude_settlement_id uuid,
+  p_require_membership boolean
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $$
+declare
+  from_balance numeric;
+  to_balance numeric;
+  pending_from numeric;
+  pending_to numeric;
+  available_amount numeric;
+begin
+  perform 1 from public.groups where id = p_group_id for update;
+  if not found then
+    raise exception 'Settlement group not found';
+  end if;
+
+  if p_require_membership and (
+    not exists (
+      select 1 from public.group_members
+      where group_id = p_group_id and user_id = p_from_user_id
+    ) or not exists (
+      select 1 from public.group_members
+      where group_id = p_group_id and user_id = p_to_user_id
+    )
+  ) then
+    raise exception 'Both settlement participants must belong to the group';
+  end if;
+
+  with ledger as (
+    select e.paid_by as user_id, e.amount_paisa::numeric as amount
+    from public.expenses e
+    where e.group_id = p_group_id
+    union all
+    select ep.user_id, -ep.share_paisa::numeric
+    from public.expense_participants ep
+    join public.expenses e on e.id = ep.expense_id
+    where e.group_id = p_group_id
+    union all
+    select s.from_user_id, s.amount_paisa::numeric
+    from public.settlements s
+    where s.group_id = p_group_id and s.status = 'confirmed'
+    union all
+    select s.to_user_id, -s.amount_paisa::numeric
+    from public.settlements s
+    where s.group_id = p_group_id and s.status = 'confirmed'
+  )
+  select
+    coalesce(sum(amount) filter (where user_id = p_from_user_id), 0),
+    coalesce(sum(amount) filter (where user_id = p_to_user_id), 0)
+  into from_balance, to_balance
+  from ledger;
+
+  if from_balance >= 0 or to_balance <= 0 then
+    raise exception 'Settlement direction does not match outstanding balances';
+  end if;
+
+  select
+    coalesce(sum(amount_paisa) filter (where from_user_id = p_from_user_id), 0),
+    coalesce(sum(amount_paisa) filter (where to_user_id = p_to_user_id), 0)
+  into pending_from, pending_to
+  from public.settlements
+  where group_id = p_group_id
+    and status = 'pending'
+    and (p_exclude_settlement_id is null or id <> p_exclude_settlement_id);
+
+  available_amount := least(-from_balance - pending_from, to_balance - pending_to);
+  if available_amount <= 0 or p_amount_paisa::numeric > available_amount then
+    raise exception 'Settlement amount exceeds the outstanding amount';
+  end if;
 end;
 $$;
 
@@ -727,16 +832,117 @@ begin
   end if;
   select * into settlement_rec
   from public.settlements
+  where id = p_settlement_id;
+  if not found or settlement_rec.to_user_id <> auth.uid() or settlement_rec.status <> 'pending' then
+    raise exception 'Settlement not found or unavailable for confirmation';
+  end if;
+
+  perform 1 from public.groups where id = settlement_rec.group_id for update;
+  if not found then
+    raise exception 'Settlement not found or unavailable for confirmation';
+  end if;
+
+  select * into settlement_rec
+  from public.settlements
   where id = p_settlement_id
   for update;
   if not found or settlement_rec.to_user_id <> auth.uid() or settlement_rec.status <> 'pending' then
     raise exception 'Settlement not found or unavailable for confirmation';
   end if;
+
+  perform public.assert_settlement_amount_valid(
+    settlement_rec.group_id,
+    settlement_rec.from_user_id,
+    settlement_rec.to_user_id,
+    settlement_rec.amount_paisa,
+    settlement_rec.id,
+    false
+  );
+
   update public.settlements
   set status = 'confirmed', confirmed_by = auth.uid(), confirmed_at = now()
   where id = p_settlement_id;
 end;
 $$;
+
+create or replace function public.delete_settlement(p_settlement_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  settlement_rec public.settlements%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
+
+  select * into settlement_rec
+  from public.settlements
+  where id = p_settlement_id;
+  if not found then
+    raise exception 'Settlement not found or unavailable for deletion';
+  end if;
+  if not (
+    (settlement_rec.created_by = auth.uid() and settlement_rec.status = 'pending')
+    or public.is_group_admin(settlement_rec.group_id)
+  ) then
+    raise exception 'You are not allowed to delete this settlement';
+  end if;
+
+  perform 1 from public.groups where id = settlement_rec.group_id for update;
+  if not found then
+    raise exception 'Settlement not found or unavailable for deletion';
+  end if;
+
+  select * into settlement_rec
+  from public.settlements
+  where id = p_settlement_id
+  for update;
+  if not found then
+    raise exception 'Settlement not found or unavailable for deletion';
+  end if;
+  if not (
+    (settlement_rec.created_by = auth.uid() and settlement_rec.status = 'pending')
+    or public.is_group_admin(settlement_rec.group_id)
+  ) then
+    raise exception 'You are not allowed to delete this settlement';
+  end if;
+
+  delete from public.settlements where id = p_settlement_id;
+end;
+$$;
+
+create or replace function public.validate_settlement_outstanding()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $$
+begin
+  if not exists (
+    select 1 from public.group_members
+    where group_id = new.group_id and user_id = new.from_user_id
+  ) or not exists (
+    select 1 from public.group_members
+    where group_id = new.group_id and user_id = new.to_user_id
+  ) then
+    raise exception 'Both settlement participants must belong to the group';
+  end if;
+
+  perform public.assert_settlement_amount_valid(
+    new.group_id, new.from_user_id, new.to_user_id, new.amount_paisa, null, true
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists settlements_validate_outstanding on public.settlements;
+create trigger settlements_validate_outstanding
+  before insert on public.settlements
+  for each row execute procedure public.validate_settlement_outstanding();
 
 create or replace function public.send_friend_request(p_target_user uuid)
 returns uuid
@@ -1161,8 +1367,7 @@ grant select on public.group_members to authenticated;
 grant select, insert (requester_id, addressee_id, status), update (status) on public.friendships to authenticated;
 grant select on public.expenses to authenticated;
 grant select on public.expense_participants to authenticated;
-grant select, insert, delete on public.settlements to authenticated;
-grant update (status, confirmed_by, confirmed_at) on public.settlements to authenticated;
+grant select, insert on public.settlements to authenticated;
 grant select (id, group_id, invited_by, invitee_id, status, created_at) on public.invitations to authenticated;
 grant select, update (is_read) on public.notifications to authenticated;
 grant select, insert, delete on public.chat_messages to authenticated;
@@ -1176,6 +1381,9 @@ revoke all on function public.is_group_admin(uuid) from public, anon, authentica
 revoke all on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.delete_expense(uuid) from public, anon, authenticated;
 revoke all on function public.confirm_settlement(uuid) from public, anon, authenticated;
+revoke all on function public.delete_settlement(uuid) from public, anon, authenticated;
+revoke all on function public.assert_settlement_amount_valid(uuid, uuid, uuid, bigint, uuid, boolean) from public, anon, authenticated;
+revoke all on function public.validate_settlement_outstanding() from public, anon, authenticated;
 revoke all on function public.send_friend_request(uuid) from public, anon, authenticated;
 revoke all on function public.respond_friend_request(uuid, boolean) from public, anon, authenticated;
 revoke all on function public.create_group_invitation(uuid, uuid) from public, anon, authenticated;
@@ -1189,6 +1397,7 @@ grant execute on function public.create_group(text, text, text, uuid[]) to authe
 grant execute on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) to authenticated;
 grant execute on function public.delete_expense(uuid) to authenticated;
 grant execute on function public.confirm_settlement(uuid) to authenticated;
+grant execute on function public.delete_settlement(uuid) to authenticated;
 grant execute on function public.send_friend_request(uuid) to authenticated;
 grant execute on function public.respond_friend_request(uuid, boolean) to authenticated;
 grant execute on function public.create_group_invitation(uuid, uuid) to authenticated;

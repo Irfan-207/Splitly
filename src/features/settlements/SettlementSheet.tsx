@@ -8,7 +8,7 @@ import { parseMoneyToPaisa, localDate } from '../../utils/financial'
 import { formatCurrency, sanitizePositiveAmount, translateMethod } from '../../utils/format'
 import { getErrorMessage } from '../../utils/errors'
 import { createSettlement, deleteSettlement } from '../../services/appDataService'
-import { calculateBalances, pendingSettlementAmount, simplifyDebts } from '../../lib/balances'
+import { availableSettlementAmount, pendingSettlementAmount } from '../../lib/balances'
 
 export default function SettlementSheet() {
   const setSettlements = useAppStore((state) => state.setSettlements)
@@ -35,13 +35,10 @@ export default function SettlementSheet() {
     group && currentUser && to
       ? pendingSettlementAmount(settlements, group.id, currentUser.id, to)
       : 0
-  const pairSuggestion =
+  const remainingSuggestedAmount =
     group && currentUser && to
-      ? simplifyDebts(calculateBalances(expenses, settlements, group.id)).find(
-          (suggestion) => suggestion.from === currentUser.id && suggestion.to === to,
-        )
-      : undefined
-  const remainingSuggestedAmount = Math.max((pairSuggestion?.amount || 0) - pairPendingAmount, 0)
+      ? availableSettlementAmount(expenses, settlements, group.id, currentUser.id, to)
+      : 0
   const close = () => setSheet(null)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -66,18 +63,14 @@ export default function SettlementSheet() {
       return
     }
     if (!currentUser || busy) return
-    const currentPendingAmount = pendingSettlementAmount(settlements, groupId, from, to)
-    if (currentPendingAmount > 0) {
-      const currentSuggestion = simplifyDebts(
-        calculateBalances(expenses, settlements, groupId),
-      ).find((suggestion) => suggestion.from === from && suggestion.to === to)
-      const remainingAmount = Math.max((currentSuggestion?.amount || 0) - currentPendingAmount, 0)
-      if (paisa > remainingAmount) {
-        setError(
-          `${formatCurrency(currentPendingAmount, language)} ${t(language, 'awaitingConfirmation')}. ${t(language, 'remainingToRecord')}: ${formatCurrency(remainingAmount, language)}`,
-        )
-        return
-      }
+    const availableAmount = availableSettlementAmount(expenses, settlements, groupId, from, to)
+    if (availableAmount === 0) {
+      setError(t(language, 'settlementUnavailable'))
+      return
+    }
+    if (paisa > availableAmount) {
+      setError(`${t(language, 'remainingToRecord')}: ${formatCurrency(availableAmount, language)}`)
+      return
     }
     const settlement: Settlement = {
       id: crypto.randomUUID(),
