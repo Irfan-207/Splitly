@@ -1,6 +1,6 @@
 begin;
 
-alter function if exists public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb)
+alter function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb)
   rename to save_expense_legacy;
 
 create or replace function public.save_expense(
