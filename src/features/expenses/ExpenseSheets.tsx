@@ -62,6 +62,8 @@ export function ExpenseSheet() {
   const expenses = useAppStore((state) => state.expenses)
   const editingExpenseId = useAppStore((state) => state.editingExpenseId)
   const editingExpense = expenses.find((expense) => expense.id === editingExpenseId)
+  const [editingExpenseSnapshot] = useState(() => editingExpense)
+  const isEditing = editingExpenseId !== null
   const refreshData = useAppStore((state) => state.refreshData)
   const language = useAppStore((state) => state.language)
   const setSheet = useAppStore((state) => state.setSheet)
@@ -101,6 +103,8 @@ export function ExpenseSheet() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const visibleError =
+    error || (isEditing && !editingExpense ? t(language, 'expenseNoLongerExists') : '')
   const close = () => setSheet(null)
   const selectedGroup = groups.find((group) => group.id === groupId)
   const parsedAmount = parseMoneyToPaisa(amount)
@@ -161,12 +165,20 @@ export function ExpenseSheet() {
     }
 
     if (!currentUser || busy) return
+    if (isEditing && (!editingExpenseSnapshot || !editingExpense)) {
+      setError(t(language, 'expenseNoLongerExists'))
+      return
+    }
+    if (isEditing && !editingExpenseSnapshot?.updatedAt) {
+      setError(t(language, 'expenseVersionUnavailable'))
+      return
+    }
     const expense: Expense = {
-      id: editingExpense?.id || crypto.randomUUID(),
+      id: editingExpenseId || crypto.randomUUID(),
       title: title.trim(),
       amount: parsedAmount,
       paidBy,
-      date: editingExpense?.date || localDate(),
+      date: editingExpenseSnapshot?.date || localDate(),
       groupId,
       category,
       participants: [...participants],
@@ -182,14 +194,19 @@ export function ExpenseSheet() {
     setBusy(true)
     setError('')
     try {
-      await saveExpense(expense)
-      setExpenses((previous) =>
-        editingExpense
-          ? previous.map((item) => (item.id === expense.id ? expense : item))
-          : [expense, ...previous],
+      const updatedAt = await saveExpense(
+        expense,
+        isEditing ? 'update' : 'create',
+        isEditing ? editingExpenseSnapshot?.updatedAt : undefined,
       )
+      const savedExpense = { ...expense, updatedAt }
+      setExpenses((previous) => {
+        const index = previous.findIndex((item) => item.id === savedExpense.id)
+        if (index === -1) return [savedExpense, ...previous]
+        return previous.map((item) => (item.id === savedExpense.id ? savedExpense : item))
+      })
       notify(
-        editingExpense
+        isEditing
           ? language === 'bn'
             ? 'খরচ আপডেট হয়েছে'
             : 'Expense updated'
@@ -197,14 +214,28 @@ export function ExpenseSheet() {
         () => {
           const undo = async () => {
             try {
-              if (editingExpense) {
-                await saveExpense(editingExpense)
-                setExpenses((previous) =>
-                  previous.map((item) => (item.id === editingExpense.id ? editingExpense : item)),
+              if (isEditing && editingExpenseSnapshot) {
+                const restoredUpdatedAt = await saveExpense(
+                  editingExpenseSnapshot,
+                  'update',
+                  updatedAt,
                 )
+                const restoredExpense = {
+                  ...editingExpenseSnapshot,
+                  updatedAt: restoredUpdatedAt,
+                }
+                setExpenses((previous) => {
+                  const index = previous.findIndex((item) => item.id === restoredExpense.id)
+                  if (index === -1) return [restoredExpense, ...previous]
+                  return previous.map((item) =>
+                    item.id === restoredExpense.id ? restoredExpense : item,
+                  )
+                })
               } else {
-                await deleteExpenseRecord(expense.id)
-                setExpenses((previous) => previous.filter((item) => item.id !== expense.id))
+                await deleteExpenseRecord(savedExpense.id)
+                setExpenses((previous) =>
+                  previous.filter((item) => item.id !== savedExpense.id),
+                )
               }
               await refreshData(currentUser.id)
             } catch (undoError) {
@@ -230,21 +261,29 @@ export function ExpenseSheet() {
   }
 
   const deleteExpense = async () => {
-    if (!editingExpense || !currentUser || busy) return
-    const originalIndex = expenses.findIndex((item) => item.id === editingExpense.id)
+    if (!isEditing || !currentUser || busy) return
+    if (!editingExpenseSnapshot || !editingExpense) {
+      setError(t(language, 'expenseNoLongerExists'))
+      return
+    }
+    const expenseToRestore = editingExpenseSnapshot
+    const originalIndex = expenses.findIndex((item) => item.id === expenseToRestore.id)
     setBusy(true)
     setError('')
     try {
-      await deleteExpenseRecord(editingExpense.id)
-      setExpenses((previous) => previous.filter((item) => item.id !== editingExpense.id))
+      await deleteExpenseRecord(expenseToRestore.id)
+      setExpenses((previous) =>
+        previous.filter((item) => item.id !== expenseToRestore.id),
+      )
       notify(language === 'bn' ? 'খরচ মুছে ফেলা হয়েছে' : 'Expense deleted', () => {
         const undo = async () => {
           try {
-            await saveExpense(editingExpense)
+            const restoredUpdatedAt = await saveExpense(expenseToRestore, 'restore')
+            const restoredExpense = { ...expenseToRestore, updatedAt: restoredUpdatedAt }
             setExpenses((previous) => {
-              if (previous.some((item) => item.id === editingExpense.id)) return previous
+              if (previous.some((item) => item.id === restoredExpense.id)) return previous
               const restored = [...previous]
-              restored.splice(Math.min(originalIndex, restored.length), 0, editingExpense)
+              restored.splice(Math.min(originalIndex, restored.length), 0, restoredExpense)
               return restored
             })
             await refreshData(currentUser.id)
@@ -288,7 +327,7 @@ export function ExpenseSheet() {
         <div className="drag" />
         <div className="sheet-header">
           <h2>
-            {editingExpense
+            {isEditing
               ? language === 'bn'
                 ? 'খরচ সম্পাদনা'
                 : 'Edit expense'
@@ -304,9 +343,9 @@ export function ExpenseSheet() {
           </button>
         </div>
         <form onSubmit={submit}>
-          {error && (
+          {visibleError && (
             <div className="auth-error" role="alert">
-              {error}
+              {visibleError}
             </div>
           )}
           {groups.length === 0 && (
@@ -513,12 +552,16 @@ export function ExpenseSheet() {
               </p>
             )}
           </div>
-          <button className="primary-button full-button" type="submit" disabled={busy}>
+          <button
+            className="primary-button full-button"
+            type="submit"
+            disabled={busy || (isEditing && !editingExpense)}
+          >
             {busy
               ? language === 'bn'
                 ? 'সংরক্ষণ হচ্ছে…'
                 : 'Saving…'
-              : editingExpense
+              : isEditing
                 ? language === 'bn'
                   ? 'পরিবর্তন সংরক্ষণ'
                   : 'Save changes'

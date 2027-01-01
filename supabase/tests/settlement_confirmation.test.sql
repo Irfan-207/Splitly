@@ -93,7 +93,9 @@ select public.save_expense(
   'Reduced debt', 400, '11000000-0000-0000-0000-000000000002', current_date,
   'Other', 'exact',
   '[{"personId":"11000000-0000-0000-0000-000000000001","amount":200},{"personId":"11000000-0000-0000-0000-000000000002","amount":200}]'::jsonb,
-  '{}'::jsonb
+  '{}'::jsonb,
+  'update',
+  (select updated_at from public.expenses where id = '31000000-0000-0000-0000-000000000001')
 );
 select lives_ok(
   $$select public.delete_expense('31000000-0000-0000-0000-000000000002')$$,
@@ -105,7 +107,9 @@ select public.save_expense(
   'Debt removed by edit', 1000, '11000000-0000-0000-0000-000000000001', current_date,
   'Other', 'exact',
   '[{"personId":"11000000-0000-0000-0000-000000000001","amount":1000},{"personId":"11000000-0000-0000-0000-000000000002","amount":0}]'::jsonb,
-  '{}'::jsonb
+  '{}'::jsonb,
+  'update',
+  (select updated_at from public.expenses where id = '31000000-0000-0000-0000-000000000003')
 );
 select public.save_expense(
   '31000000-0000-0000-0000-000000000004',
@@ -113,7 +117,9 @@ select public.save_expense(
   'Smaller debt', 400, '11000000-0000-0000-0000-000000000002', current_date,
   'Other', 'exact',
   '[{"personId":"11000000-0000-0000-0000-000000000001","amount":200},{"personId":"11000000-0000-0000-0000-000000000002","amount":200}]'::jsonb,
-  '{}'::jsonb
+  '{}'::jsonb,
+  'update',
+  (select updated_at from public.expenses where id = '31000000-0000-0000-0000-000000000004')
 );
 
 select set_config('request.jwt.claim.sub', '11000000-0000-0000-0000-000000000002', true);

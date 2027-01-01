@@ -528,7 +528,10 @@ begin
 end;
 $$;
 
-create or replace function public.save_expense(
+alter function if exists public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb)
+  rename to save_expense_legacy;
+
+create or replace function public.save_expense_legacy(
   p_expense_id uuid,
   p_group_id uuid,
   p_title text,
@@ -695,6 +698,97 @@ begin
 end;
 $$;
 
+create or replace function public.save_expense(
+  p_expense_id uuid,
+  p_group_id uuid,
+  p_title text,
+  p_amount_paisa bigint,
+  p_paid_by uuid,
+  p_expense_date date,
+  p_category text,
+  p_split_mode text,
+  p_shares jsonb,
+  p_percentages jsonb,
+  p_operation text,
+  p_expected_updated_at timestamptz
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  current_expense public.expenses%rowtype;
+  saved_expense_id uuid;
+  saved_updated_at timestamptz;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
+  if p_operation is null or p_operation not in ('create', 'update', 'restore') then
+    raise exception 'Invalid expense operation';
+  end if;
+  if not exists (
+    select 1 from public.group_members
+    where group_id = p_group_id and user_id = auth.uid()
+  ) then
+    raise exception 'You must be a group member to save an expense';
+  end if;
+  if not exists (
+    select 1 from public.group_members
+    where group_id = p_group_id and user_id = p_paid_by
+  ) then
+    raise exception 'The payer must be a member of the selected group';
+  end if;
+  perform 1 from public.groups where id = p_group_id for update;
+  if not found then
+    raise exception 'You must be a group member to save an expense';
+  end if;
+
+  if p_operation = 'update' then
+    if p_expense_id is null or p_expected_updated_at is null then
+      raise exception 'An expense ID and version are required to update an expense';
+    end if;
+    select * into current_expense
+    from public.expenses
+    where id = p_expense_id
+    for update;
+    if not found then
+      raise exception 'Expense not found';
+    end if;
+    if current_expense.created_by <> auth.uid()
+      and not public.is_group_admin(current_expense.group_id) then
+      raise exception 'You are not allowed to edit this expense';
+    end if;
+    if current_expense.group_id is distinct from p_group_id then
+      raise exception 'An expense cannot be moved to another group';
+    end if;
+    if current_expense.updated_at is distinct from p_expected_updated_at then
+      raise exception 'Expense changed since it was loaded. Refresh and try again.';
+    end if;
+  elsif p_expected_updated_at is not null then
+    raise exception 'A version is not allowed when creating or restoring an expense';
+  elsif p_operation = 'restore' and p_expense_id is null then
+    raise exception 'An expense ID is required to restore an expense';
+  end if;
+
+  if p_operation in ('create', 'restore') and p_expense_id is not null and exists (
+    select 1 from public.expenses where id = p_expense_id
+  ) then
+    raise exception 'Expense ID already exists';
+  end if;
+
+  saved_expense_id := public.save_expense_legacy(
+    p_expense_id, p_group_id, p_title, p_amount_paisa, p_paid_by, p_expense_date,
+    p_category, p_split_mode, p_shares, p_percentages
+  );
+  select updated_at into saved_updated_at
+  from public.expenses
+  where id = saved_expense_id;
+  return jsonb_build_object('id', saved_expense_id, 'updated_at', saved_updated_at);
+end;
+$$;
+
 create or replace function public.delete_expense(p_expense_id uuid)
 returns void
 language plpgsql
@@ -733,6 +827,67 @@ begin
     raise exception 'You are not allowed to delete this expense';
   end if;
   delete from public.expenses where id = p_expense_id;
+end;
+$$;
+
+create or replace function public.delete_group(p_group_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $$
+declare
+  group_creator uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
+
+  select created_by into group_creator
+  from public.groups
+  where id = p_group_id
+  for update;
+  if not found then
+    raise exception 'Group not found';
+  end if;
+  if group_creator <> auth.uid() or not public.is_group_admin(p_group_id) then
+    raise exception 'You are not allowed to delete this group';
+  end if;
+  if exists (
+    select 1 from public.settlements
+    where group_id = p_group_id and status = 'pending'
+  ) then
+    raise exception 'Confirm or cancel pending settlements before deleting this group';
+  end if;
+
+  if exists (
+    with ledger as (
+      select e.paid_by as user_id, e.amount_paisa::numeric as amount
+      from public.expenses e
+      where e.group_id = p_group_id
+      union all
+      select ep.user_id, -ep.share_paisa::numeric
+      from public.expense_participants ep
+      join public.expenses e on e.id = ep.expense_id
+      where e.group_id = p_group_id
+      union all
+      select s.from_user_id, s.amount_paisa::numeric
+      from public.settlements s
+      where s.group_id = p_group_id and s.status = 'confirmed'
+      union all
+      select s.to_user_id, -s.amount_paisa::numeric
+      from public.settlements s
+      where s.group_id = p_group_id and s.status = 'confirmed'
+    )
+    select 1 from ledger
+    group by user_id
+    having sum(amount) <> 0
+  ) then
+    raise exception 'Settle all group balances before deleting this group';
+  end if;
+
+  delete from public.groups where id = p_group_id;
 end;
 $$;
 
@@ -1159,6 +1314,8 @@ create policy "Users create their own profile"
 create policy "Users update their own profile"
   on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
 
+drop policy if exists "Group creators delete their groups" on public.groups;
+
 create policy "Members read their groups"
   on public.groups for select to authenticated
   using (
@@ -1172,9 +1329,6 @@ create policy "Group creators update their groups"
   on public.groups for update to authenticated
   using (created_by = auth.uid() and public.is_group_admin(id))
   with check (created_by = auth.uid() and public.is_group_admin(id));
-create policy "Group creators delete their groups"
-  on public.groups for delete to authenticated using (created_by = auth.uid() and public.is_group_admin(id));
-
 create policy "Members read group memberships"
   on public.group_members for select to authenticated using (public.is_group_member(group_id));
 create policy "Group admins add members with accepted invitations"
@@ -1361,7 +1515,7 @@ end;
 $$;
 grant select (id, username, display_name, avatar_url) on public.profiles to authenticated;
 grant update (display_name, username, avatar_url) on public.profiles to authenticated;
-grant select, delete on public.groups to authenticated;
+grant select on public.groups to authenticated;
 grant update (name, category, icon) on public.groups to authenticated;
 grant select on public.group_members to authenticated;
 grant select, insert (requester_id, addressee_id, status), update (status) on public.friendships to authenticated;
@@ -1378,8 +1532,10 @@ revoke all on function public.create_group(text, text, text, uuid[]) from public
 revoke all on function public.is_group_member(uuid) from public, anon, authenticated;
 revoke all on function public.is_group_owner(uuid) from public, anon, authenticated;
 revoke all on function public.is_group_admin(uuid) from public, anon, authenticated;
-revoke all on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) from public, anon, authenticated;
+revoke all on function public.save_expense_legacy(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) from public, anon, authenticated;
+revoke all on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb, text, timestamptz) from public, anon, authenticated;
 revoke all on function public.delete_expense(uuid) from public, anon, authenticated;
+revoke all on function public.delete_group(uuid) from public, anon, authenticated;
 revoke all on function public.confirm_settlement(uuid) from public, anon, authenticated;
 revoke all on function public.delete_settlement(uuid) from public, anon, authenticated;
 revoke all on function public.assert_settlement_amount_valid(uuid, uuid, uuid, bigint, uuid, boolean) from public, anon, authenticated;
@@ -1394,8 +1550,9 @@ grant execute on function public.is_group_member(uuid) to authenticated;
 grant execute on function public.is_group_owner(uuid) to authenticated;
 grant execute on function public.is_group_admin(uuid) to authenticated;
 grant execute on function public.create_group(text, text, text, uuid[]) to authenticated;
-grant execute on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) to authenticated;
+grant execute on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb, text, timestamptz) to authenticated;
 grant execute on function public.delete_expense(uuid) to authenticated;
+grant execute on function public.delete_group(uuid) to authenticated;
 grant execute on function public.confirm_settlement(uuid) to authenticated;
 grant execute on function public.delete_settlement(uuid) to authenticated;
 grant execute on function public.send_friend_request(uuid) to authenticated;

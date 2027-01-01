@@ -14,6 +14,7 @@ export type SplitMode = 'equal' | 'exact' | 'percentage'
 export type ExpenseShare = { personId: string; amount: Paisa }
 export type Expense = {
   id: string
+  updatedAt?: string
   title: string
   amount: Paisa
   paidBy: string

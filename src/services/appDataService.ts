@@ -22,6 +22,7 @@ type FriendshipRow = {
 }
 type ExpenseRow = {
   id: string
+  updated_at: string
   group_id: string
   title: string
   amount_paisa: number | string
@@ -158,7 +159,7 @@ export async function loadAppData(userId: string): Promise<AppData> {
     groupIds.length
       ? client
           .from('expenses')
-          .select('id,group_id,title,amount_paisa,paid_by,expense_date,category,split_mode')
+          .select('id,updated_at,group_id,title,amount_paisa,paid_by,expense_date,category,split_mode')
           .in('group_id', groupIds)
           .order('expense_date', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
@@ -281,6 +282,7 @@ export async function loadAppData(userId: string): Promise<AppData> {
     )
     return {
       id: row.id,
+      updatedAt: row.updated_at,
       title: row.title,
       amount: paisaValue(row.amount_paisa, false),
       paidBy: row.paid_by,
@@ -383,7 +385,9 @@ export async function updateGroup(
 }
 
 export async function deleteGroup(groupId: string): Promise<void> {
-  const { error } = await requireSupabaseClient().from('groups').delete().eq('id', groupId)
+  const { error } = await requireSupabaseClient().rpc('delete_group', {
+    p_group_id: groupId,
+  })
   if (error) throw error
 }
 
@@ -408,8 +412,12 @@ export async function respondToGroupInvitation(
   if (error) throw error
 }
 
-export async function saveExpense(expense: Expense): Promise<void> {
-  const { error } = await requireSupabaseClient().rpc('save_expense', {
+export async function saveExpense(
+  expense: Expense,
+  operation: 'create' | 'update' | 'restore',
+  expectedUpdatedAt?: string,
+): Promise<string> {
+  const { data, error } = await requireSupabaseClient().rpc('save_expense', {
     p_expense_id: expense.id,
     p_group_id: expense.groupId,
     p_title: expense.title,
@@ -420,8 +428,19 @@ export async function saveExpense(expense: Expense): Promise<void> {
     p_split_mode: expense.splitMode || 'equal',
     p_shares: expense.shares || [],
     p_percentages: expense.splitMode === 'percentage' ? expense.percentages || {} : {},
+    p_operation: operation,
+    p_expected_updated_at: expectedUpdatedAt ?? null,
   })
   if (error) throw error
+  if (
+    typeof data !== 'object' ||
+    data === null ||
+    !('updated_at' in data) ||
+    typeof data.updated_at !== 'string'
+  ) {
+    throw new Error('Supabase did not return the saved expense version')
+  }
+  return data.updated_at
 }
 
 export async function deleteExpense(expenseId: string): Promise<void> {

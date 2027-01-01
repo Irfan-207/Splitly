@@ -191,7 +191,9 @@ select throws_ok(
     'Unauthorized edit', 1000, '10000000-0000-0000-0000-000000000001', current_date,
     'Food', 'exact',
     '[{"personId":"10000000-0000-0000-0000-000000000001","amount":500},{"personId":"10000000-0000-0000-0000-000000000002","amount":500}]'::jsonb,
-    '{}'::jsonb
+    '{}'::jsonb,
+    'update',
+    (select updated_at from public.expenses where id = '30000000-0000-0000-0000-000000000001')
   )$$,
   'P0001',
   'You are not allowed to edit this expense',
@@ -205,12 +207,14 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.save_expense(
-    null::uuid,
+    '30000000-0000-0000-0000-000000000002',
     '20000000-0000-0000-0000-000000000001',
     'Unbalanced shares', 1000, '10000000-0000-0000-0000-000000000001', current_date,
     'Food', 'exact',
     '[{"personId":"10000000-0000-0000-0000-000000000001","amount":500},{"personId":"10000000-0000-0000-0000-000000000002","amount":499}]'::jsonb,
-    '{}'::jsonb
+    '{}'::jsonb,
+    'create',
+    null::timestamptz
   )$$,
   'P0001',
   'Participant shares must equal the expense amount',
@@ -218,12 +222,14 @@ select throws_ok(
 );
 select throws_ok(
   $$select public.save_expense(
-    null::uuid,
+    '30000000-0000-0000-0000-000000000003',
     '20000000-0000-0000-0000-000000000001',
     'Invalid payer', 1000, '10000000-0000-0000-0000-000000000003', current_date,
     'Food', 'exact',
     '[{"personId":"10000000-0000-0000-0000-000000000002","amount":1000}]'::jsonb,
-    '{}'::jsonb
+    '{}'::jsonb,
+    'create',
+    null::timestamptz
   )$$,
   'P0001',
   'The payer must be a member of the selected group',

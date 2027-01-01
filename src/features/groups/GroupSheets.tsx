@@ -263,6 +263,11 @@ export function GroupSheet() {
                 ? 'খরচ, সেটেলমেন্ট এবং সদস্যপদও মুছে যাবে।'
                 : 'Its expenses, settlements, invitations, and memberships will also be deleted.'}
             </span>
+            <span>
+              {language === 'bn'
+                ? 'মুছতে হলে সব বকেয়া পরিশোধ এবং অপেক্ষমাণ সেটেলমেন্ট নিশ্চিত বা বাতিল করতে হবে।'
+                : 'Settle all balances and confirm or cancel pending settlements before deleting.'}
+            </span>
             <div>
               <button
                 className="secondary-button"

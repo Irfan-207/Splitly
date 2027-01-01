@@ -96,6 +96,8 @@ function emptyUserData() {
 }
 
 let toastTimeout: number | undefined
+let appDataRefreshGeneration = 0
+let expenseMutationGeneration = 0
 
 export const useAppStore = create<AppState>((set, get) => ({
   ...emptyUserData(),
@@ -116,7 +118,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   dataLoading: false,
   dataLoaded: false,
   dataError: '',
-  setExpenses: (value) => set((state) => ({ expenses: resolve(value, state.expenses) })),
+  setExpenses: (value) => {
+    expenseMutationGeneration += 1
+    set((state) => ({ expenses: resolve(value, state.expenses) }))
+  },
   setGroups: (value) => set((state) => ({ groups: resolve(value, state.groups) })),
   setSettlements: (value) =>
     set((state) => ({
@@ -135,42 +140,70 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAuthError: (authError) => set({ authError }),
   setPasswordRecovery: (passwordRecovery) => set({ passwordRecovery }),
   setSession: (currentUser) =>
-    set((state) => ({
-      currentUser,
-      isAuthenticated: currentUser !== null,
-      authStatus: currentUser ? 'authenticated' : 'unauthenticated',
-      authError: '',
-      ...(currentUser?.id !== state.currentUser?.id ? emptyUserData() : {}),
-      dataLoading: Boolean(currentUser) && currentUser?.id !== state.currentUser?.id,
-      dataLoaded: currentUser?.id === state.currentUser?.id && state.dataLoaded,
-      dataError: '',
-    })),
-  setAppData: (data) =>
+    set((state) => {
+      if (currentUser?.id !== state.currentUser?.id) {
+        appDataRefreshGeneration += 1
+        expenseMutationGeneration += 1
+      }
+      return {
+        currentUser,
+        isAuthenticated: currentUser !== null,
+        authStatus: currentUser ? 'authenticated' : 'unauthenticated',
+        authError: '',
+        ...(currentUser?.id !== state.currentUser?.id ? emptyUserData() : {}),
+        dataLoading: Boolean(currentUser) && currentUser?.id !== state.currentUser?.id,
+        dataLoaded: currentUser?.id === state.currentUser?.id && state.dataLoaded,
+        dataError: '',
+      }
+    }),
+  setAppData: (data) => {
+    appDataRefreshGeneration += 1
+    expenseMutationGeneration += 1
     set({
       ...data,
       settlements: migrateLegacySettlementGroups(data.settlements, data.groups),
       dataLoading: false,
       dataLoaded: true,
       dataError: '',
-    }),
-  clearUserData: () =>
-    set({ ...emptyUserData(), dataLoading: false, dataLoaded: false, dataError: '' }),
+    })
+  },
+  clearUserData: () => {
+    appDataRefreshGeneration += 1
+    expenseMutationGeneration += 1
+    set({ ...emptyUserData(), dataLoading: false, dataLoaded: false, dataError: '' })
+  },
   refreshData: async (userId) => {
     if (get().currentUser?.id !== userId) return
+    const requestGeneration = ++appDataRefreshGeneration
+    const mutationGeneration = expenseMutationGeneration
     set((state) => ({ dataLoading: state.dataLoaded ? state.dataLoading : true, dataError: '' }))
     try {
       const data = await loadAppData(userId)
-      if (get().currentUser?.id === userId)
-        set({
-          ...data,
-          settlements: migrateLegacySettlementGroups(data.settlements, data.groups),
-          dataLoading: false,
-          dataLoaded: true,
-          dataError: '',
-        })
+      if (
+        get().currentUser?.id !== userId ||
+        requestGeneration !== appDataRefreshGeneration
+      ) {
+        return
+      }
+      if (mutationGeneration !== expenseMutationGeneration) {
+        set({ dataLoading: false })
+        return
+      }
+      set({
+        ...data,
+        settlements: migrateLegacySettlementGroups(data.settlements, data.groups),
+        dataLoading: false,
+        dataLoaded: true,
+        dataError: '',
+      })
     } catch (error) {
       const message = getErrorMessage(error, 'Unable to load your data')
-      if (get().currentUser?.id === userId) set({ dataLoading: false, dataError: message })
+      if (
+        get().currentUser?.id === userId &&
+        requestGeneration === appDataRefreshGeneration
+      ) {
+        set({ dataLoading: false, dataError: message })
+      }
       throw error
     }
   },
