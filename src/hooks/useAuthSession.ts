@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient'
 import { useAppStore } from '../store/appStore'
+import { getErrorMessage } from '../utils/errors'
 
 export function useAuthSession() {
   const { hash, search } = useLocation()
@@ -55,7 +56,7 @@ export function useAuthSession() {
         if (!active || authStateChanged) return
         if (error) {
           setSession(null)
-          setAuthError(error.message)
+          setAuthError(getErrorMessage(error, 'Unable to restore your Supabase session'))
           return
         }
         const user = data.session?.user
@@ -77,9 +78,7 @@ export function useAuthSession() {
       .catch((error) => {
         if (!active || authStateChanged) return
         setSession(null)
-        setAuthError(
-          error instanceof Error ? error.message : 'Unable to restore your Supabase session',
-        )
+        setAuthError(getErrorMessage(error, 'Unable to restore your Supabase session'))
       })
 
     return () => {

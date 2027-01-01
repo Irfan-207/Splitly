@@ -6,6 +6,7 @@ import { useAppStore } from '../../store/appStore'
 import type { Settlement } from '../../types'
 import { parseMoneyToPaisa, localDate } from '../../utils/financial'
 import { formatCurrency, sanitizePositiveAmount, translateMethod } from '../../utils/format'
+import { getErrorMessage } from '../../utils/errors'
 import { createSettlement, deleteSettlement } from '../../services/appDataService'
 import { calculateBalances, pendingSettlementAmount, simplifyDebts } from '../../lib/balances'
 
@@ -104,9 +105,8 @@ export default function SettlementSheet() {
               setSettlements((previous) => previous.filter((item) => item.id !== settlement.id))
               await refreshData(currentUser.id)
             } catch (undoError) {
-              notify(
-                undoError instanceof Error ? `Undo failed: ${undoError.message}` : 'Undo failed',
-              )
+              const message = getErrorMessage(undoError, '')
+              notify(message ? `Undo failed: ${message}` : 'Undo failed')
             }
           }
           void undo()
@@ -114,16 +114,15 @@ export default function SettlementSheet() {
       )
       close()
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Recorded, but refresh failed: ${refreshError.message}`
+          message
+            ? `Recorded, but refresh failed: ${message}`
             : 'Recorded, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Unable to record the settlement',
-      )
+      setError(getErrorMessage(requestError, 'Unable to record the settlement'))
     } finally {
       setBusy(false)
     }

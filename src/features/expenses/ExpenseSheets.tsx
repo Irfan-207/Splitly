@@ -21,6 +21,7 @@ import {
   sanitizePositiveAmount,
   translateContent,
 } from '../../utils/format'
+import { getErrorMessage } from '../../utils/errors'
 import { deleteExpense as deleteExpenseRecord, saveExpense } from '../../services/appDataService'
 
 function paisaToAmountInput(amount: number): string {
@@ -207,9 +208,8 @@ export function ExpenseSheet() {
               }
               await refreshData(currentUser.id)
             } catch (undoError) {
-              notify(
-                undoError instanceof Error ? `Undo failed: ${undoError.message}` : 'Undo failed',
-              )
+              const message = getErrorMessage(undoError, '')
+              notify(message ? `Undo failed: ${message}` : 'Undo failed')
             }
           }
           void undo()
@@ -217,14 +217,13 @@ export function ExpenseSheet() {
       )
       close()
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Saved, but refresh failed: ${refreshError.message}`
-            : 'Saved, but could not refresh data',
+          message ? `Saved, but refresh failed: ${message}` : 'Saved, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to save the expense')
+      setError(getErrorMessage(requestError, 'Unable to save the expense'))
     } finally {
       setBusy(false)
     }
@@ -250,23 +249,23 @@ export function ExpenseSheet() {
             })
             await refreshData(currentUser.id)
           } catch (undoError) {
-            notify(undoError instanceof Error ? `Undo failed: ${undoError.message}` : 'Undo failed')
+            const message = getErrorMessage(undoError, '')
+            notify(message ? `Undo failed: ${message}` : 'Undo failed')
           }
         }
         void undo()
       })
       close()
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Deleted, but refresh failed: ${refreshError.message}`
+          message
+            ? `Deleted, but refresh failed: ${message}`
             : 'Deleted, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Unable to delete the expense',
-      )
+      setError(getErrorMessage(requestError, 'Unable to delete the expense'))
     } finally {
       setBusy(false)
     }

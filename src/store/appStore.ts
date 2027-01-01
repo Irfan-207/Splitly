@@ -5,6 +5,7 @@ import { readStoredValue, writeStoredValue } from '../services/browserStorage'
 import { loadAppData, type AppData } from '../services/appDataService'
 import { isSupabaseConfigured } from '../services/supabaseClient'
 import type { Language } from '../i18n'
+import { getErrorMessage } from '../utils/errors'
 import type {
   AppNotification,
   AuthUser,
@@ -94,10 +95,6 @@ function emptyUserData() {
   }
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unable to load your data'
-}
-
 let toastTimeout: number | undefined
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -172,7 +169,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           dataError: '',
         })
     } catch (error) {
-      const message = getErrorMessage(error)
+      const message = getErrorMessage(error, 'Unable to load your data')
       if (get().currentUser?.id === userId) set({ dataLoading: false, dataError: message })
       throw error
     }

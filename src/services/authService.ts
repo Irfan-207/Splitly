@@ -1,14 +1,15 @@
 import { requireSupabaseClient } from './supabaseClient'
+import { getErrorMessage } from '../utils/errors'
 
 export function getAuthErrorMessage(error: unknown): string {
-  if (!(error instanceof Error)) return 'The authentication request could not be completed'
-  const message = error.message.trim()
+  const fallback = 'The authentication request could not be completed'
+  const message = getErrorMessage(error, fallback).trim()
   if (
     /failed to fetch|networkerror|network request failed|name[_ -]?not[_ -]?resolved/i.test(message)
   ) {
     return 'Cannot reach the authentication server. Check VITE_SUPABASE_URL and your internet connection.'
   }
-  return message || 'The authentication request could not be completed'
+  return message || fallback
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<void> {

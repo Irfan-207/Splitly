@@ -3,6 +3,7 @@ import { Bell, ChevronRight, LogOut, Moon, Save, Settings, Sun, WalletCards } fr
 import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { useAppStore } from '../../store/appStore'
+import { getErrorMessage } from '../../utils/errors'
 import { signOut } from '../../services/authService'
 import { updateOwnProfile } from '../../services/appDataService'
 
@@ -68,16 +69,15 @@ export default function ProfilePage() {
       )
       notify(language === 'bn' ? 'প্রোফাইল আপডেট হয়েছে' : 'Profile updated')
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Profile saved, but refresh failed: ${refreshError.message}`
+          message
+            ? `Profile saved, but refresh failed: ${message}`
             : 'Profile saved, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Unable to update your profile',
-      )
+      setError(getErrorMessage(requestError, 'Unable to update your profile'))
     } finally {
       setBusy(false)
     }
@@ -88,7 +88,7 @@ export default function ProfilePage() {
     try {
       await signOut()
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to sign out')
+      setError(getErrorMessage(requestError, 'Unable to sign out'))
       setBusy(false)
     }
   }

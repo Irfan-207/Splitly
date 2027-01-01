@@ -5,6 +5,7 @@ import { Avatar } from '../../components/common/Avatar'
 import { useAppStore } from '../../store/appStore'
 import type { FriendRequest, Person } from '../../types'
 import { pairwiseBalance } from '../../lib/balances'
+import { getErrorMessage } from '../../utils/errors'
 import { formatCurrency } from '../../utils/format'
 import {
   respondToFriendRequest,
@@ -53,8 +54,7 @@ export default function FriendsPage() {
           if (active) setSearchResults(results.filter((person) => person.id !== currentUser?.id))
         })
         .catch((error) => {
-          if (active)
-            setSearchError(error instanceof Error ? error.message : 'Unable to search for users')
+          if (active) setSearchError(getErrorMessage(error, 'Unable to search for users'))
         })
         .finally(() => {
           if (active) setSearchLoading(false)
@@ -91,14 +91,15 @@ export default function FriendsPage() {
           : `Friend request sent to @${person.username}`,
       )
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Request sent, but refresh failed: ${refreshError.message}`
+          message
+            ? `Request sent, but refresh failed: ${message}`
             : 'Request sent, but could not refresh data',
         )
       })
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Unable to send the friend request')
+      setActionError(getErrorMessage(error, 'Unable to send the friend request'))
     } finally {
       setBusyRequestId('')
     }
@@ -120,14 +121,15 @@ export default function FriendsPage() {
           previous.includes(request.personId) ? previous : [...previous, request.personId],
         )
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Request updated, but refresh failed: ${refreshError.message}`
+          message
+            ? `Request updated, but refresh failed: ${message}`
             : 'Request updated, but could not refresh data',
         )
       })
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Unable to update the friend request')
+      setActionError(getErrorMessage(error, 'Unable to update the friend request'))
     } finally {
       setBusyRequestId('')
     }

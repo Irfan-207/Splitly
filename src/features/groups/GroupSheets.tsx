@@ -6,6 +6,7 @@ import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { useAppStore } from '../../store/appStore'
 import type { ChatMessage } from '../../types'
+import { getErrorMessage } from '../../utils/errors'
 import { translateContent } from '../../utils/format'
 import {
   createGroup,
@@ -94,14 +95,13 @@ export function GroupSheet() {
       )
       close()
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Saved, but refresh failed: ${refreshError.message}`
-            : 'Saved, but could not refresh data',
+          message ? `Saved, but refresh failed: ${message}` : 'Saved, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to create the group')
+      setError(getErrorMessage(requestError, 'Unable to create the group'))
     } finally {
       setBusy(false)
     }
@@ -122,14 +122,15 @@ export function GroupSheet() {
       close()
       navigate('/groups')
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Deleted, but refresh failed: ${refreshError.message}`
+          message
+            ? `Deleted, but refresh failed: ${message}`
             : 'Deleted, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to delete the group')
+      setError(getErrorMessage(requestError, 'Unable to delete the group'))
     } finally {
       setBusy(false)
     }
@@ -352,18 +353,15 @@ export function MembersSheet() {
       ])
       notify(language === 'bn' ? 'গ্রুপের আমন্ত্রণ পাঠানো হয়েছে' : 'Group invitation sent')
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Invitation sent, but refresh failed: ${refreshError.message}`
+          message
+            ? `Invitation sent, but refresh failed: ${message}`
             : 'Invitation sent, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Unable to send the group invitation',
-      )
+      setError(getErrorMessage(requestError, 'Unable to send the group invitation'))
     } finally {
       setBusyPersonId('')
     }
@@ -509,14 +507,15 @@ export function GroupChatSheet() {
       setText('')
       notify(language === 'bn' ? 'বার্তা পাঠানো হয়েছে' : 'Message sent')
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         notify(
-          refreshError instanceof Error
-            ? `Message sent, but refresh failed: ${refreshError.message}`
+          message
+            ? `Message sent, but refresh failed: ${message}`
             : 'Message sent, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to send the message')
+      setError(getErrorMessage(requestError, 'Unable to send the message'))
     } finally {
       setBusy(false)
     }

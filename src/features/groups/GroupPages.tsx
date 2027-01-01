@@ -13,6 +13,7 @@ import {
 import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { CategoryIcon } from '../../components/common/CategoryIcon'
+import { getErrorMessage } from '../../utils/errors'
 import { useAppStore } from '../../store/appStore'
 import {
   applyPendingSettlementsToSuggestions,
@@ -138,16 +139,15 @@ export function GroupDetail() {
       )
       notify(t(language, 'settlementConfirmed'))
       void refreshData(currentUser.id).catch((error) => {
+        const message = getErrorMessage(error, '')
         notify(
-          error instanceof Error
-            ? `Confirmed, but refresh failed: ${error.message}`
+          message
+            ? `Confirmed, but refresh failed: ${message}`
             : 'Confirmed, but could not refresh data',
         )
       })
     } catch (error) {
-      setSettlementActionError(
-        error instanceof Error ? error.message : 'Unable to confirm settlement',
-      )
+      setSettlementActionError(getErrorMessage(error, 'Unable to confirm settlement'))
     } finally {
       setBusySettlementId('')
     }
@@ -162,14 +162,15 @@ export function GroupDetail() {
       setSettlements((previous) => previous.filter((item) => item.id !== settlementId))
       notify(t(language, 'settlementCancelled'))
       void refreshData(currentUser.id).catch((error) => {
+        const message = getErrorMessage(error, '')
         notify(
-          error instanceof Error
-            ? `Cancelled, but refresh failed: ${error.message}`
+          message
+            ? `Cancelled, but refresh failed: ${message}`
             : 'Cancelled, but could not refresh data',
         )
       })
     } catch (error) {
-      setSettlementActionError(error instanceof Error ? error.message : 'Unable to cancel payment')
+      setSettlementActionError(getErrorMessage(error, 'Unable to cancel payment'))
     } finally {
       setBusySettlementId('')
     }

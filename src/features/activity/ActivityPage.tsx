@@ -3,6 +3,7 @@ import { ArrowDownLeft, Check, Pencil } from 'lucide-react'
 import { t } from '../../i18n'
 import { CategoryIcon } from '../../components/common/CategoryIcon'
 import { useAppStore } from '../../store/appStore'
+import { getErrorMessage } from '../../utils/errors'
 import { formatCurrency, formatDate, translateContent, translateMethod } from '../../utils/format'
 import { confirmSettlement } from '../../services/appDataService'
 
@@ -30,14 +31,15 @@ export default function ActivityPage() {
       )
       notify(language === 'bn' ? 'পেমেন্ট নিশ্চিত করা হয়েছে' : 'Settlement confirmed')
       void refreshData(currentUser.id).catch((error) => {
+        const message = getErrorMessage(error, '')
         notify(
-          error instanceof Error
-            ? `Confirmed, but refresh failed: ${error.message}`
+          message
+            ? `Confirmed, but refresh failed: ${message}`
             : 'Confirmed, but could not refresh data',
         )
       })
     } catch (error) {
-      setConfirmationError(error instanceof Error ? error.message : 'Unable to confirm settlement')
+      setConfirmationError(getErrorMessage(error, 'Unable to confirm settlement'))
     } finally {
       setConfirmingId('')
     }

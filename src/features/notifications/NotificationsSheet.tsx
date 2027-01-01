@@ -3,6 +3,7 @@ import { Check, FileText, Users, X } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useAppStore } from '../../store/appStore'
 import type { AppNotification } from '../../types'
+import { getErrorMessage } from '../../utils/errors'
 import { markNotificationsRead, respondToGroupInvitation } from '../../services/appDataService'
 
 export default function NotificationsSheet() {
@@ -34,9 +35,7 @@ export default function NotificationsSheet() {
         previous.map((notification) => ({ ...notification, read: true })),
       )
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : 'Unable to update notifications',
-      )
+      setError(getErrorMessage(requestError, 'Unable to update notifications'))
     } finally {
       setBusy('')
     }
@@ -51,11 +50,7 @@ export default function NotificationsSheet() {
           previous.map((item) => (item.id === notification.id ? { ...item, read: true } : item)),
         )
       } catch (requestError) {
-        setError(
-          requestError instanceof Error
-            ? requestError.message
-            : 'Unable to update this notification',
-        )
+        setError(getErrorMessage(requestError, 'Unable to update this notification'))
         return
       }
     }
@@ -95,18 +90,15 @@ export default function NotificationsSheet() {
             : 'Group invitation declined',
       )
       void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
         setError(
-          refreshError instanceof Error
-            ? `Response saved, but refresh failed: ${refreshError.message}`
+          message
+            ? `Response saved, but refresh failed: ${message}`
             : 'Response saved, but could not refresh data',
         )
       })
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Unable to respond to the invitation',
-      )
+      setError(getErrorMessage(requestError, 'Unable to respond to the invitation'))
     } finally {
       setBusy('')
     }

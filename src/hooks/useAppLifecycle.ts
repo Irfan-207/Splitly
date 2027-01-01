@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../store/appStore'
 import { ensureStatementNotification } from '../services/appDataService'
+import { getErrorMessage } from '../utils/errors'
 
 export function useAppLifecycle() {
   const currentUserId = useAppStore((state) => state.currentUser?.id)
@@ -43,11 +44,7 @@ export function useAppLifecycle() {
     void ensureStatementNotification(month)
       .then(() => refreshData(currentUserId))
       .catch((error) =>
-        setDataError(
-          error instanceof Error
-            ? error.message
-            : 'Unable to create the monthly statement notification',
-        ),
+        setDataError(getErrorMessage(error, 'Unable to create the monthly statement notification')),
       )
   }, [currentUserId, dataLoading, notifications, passwordRecovery, refreshData, setDataError])
 }
