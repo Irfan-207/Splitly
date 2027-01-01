@@ -3,6 +3,19 @@
 A mobile-first expense-sharing application using Supabase PostgreSQL for user data.
 Language and theme preferences are stored in browser `localStorage`.
 
+## Features
+
+- Groups, friends, invitations and group chat
+- Equal, exact and percentage splits in integer paisa
+- Settlements that the receiver confirms
+- Monthly PDF statements, English and Bangla interface
+
+## Security
+
+Row-level security limits data to the people involved. For example, only the receiver
+of a payment can confirm it. Database tests are in `supabase/tests/security.test.sql`
+(run with `supabase test db`).
+
 ## Supabase setup
 
 1. Create a Supabase project.
@@ -43,6 +56,17 @@ npm run format
 Monthly statement PDFs embed the OFL-licensed Noto Sans Bengali font. The current PDF
 text renderer does not reliably shape Bengali conjuncts, so PDF content uses English
 and `BDT`; the application interface remains localized.
+
+## End-to-end test
+
+Point `.env.local` at a test Supabase project, create a user with one group, then:
+
+```powershell
+npx playwright install chromium
+$env:E2E_EMAIL="test@example.com"
+$env:E2E_PASSWORD="your-test-password"
+npm run test:e2e
+```
 
 ## Source structure
 
