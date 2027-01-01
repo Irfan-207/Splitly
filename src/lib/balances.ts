@@ -171,6 +171,48 @@ export function simplifyDebts(
   return result
 }
 
+export function pendingSettlementAmount(
+  settlements: Settlement[],
+  groupId: string,
+  from: string,
+  to: string,
+): Paisa {
+  const total = settlements
+    .filter(
+      (settlement) =>
+        settlement.groupId === groupId &&
+        settlement.status === 'pending' &&
+        settlement.from === from &&
+        settlement.to === to,
+    )
+    .reduce((sum, settlement) => {
+      assertPositivePaisa(settlement.amount, `Settlement "${settlement.id}" amount`)
+      return sum + BigInt(settlement.amount)
+    }, 0n)
+  return toSafePaisa(total, 'Pending settlement total')
+}
+
+export function applyPendingSettlementsToSuggestions(
+  suggestions: { from: string; to: string; amount: Paisa }[],
+  settlements: Settlement[],
+  groupId: string,
+): { from: string; to: string; remainingAmount: Paisa; pendingAmount: Paisa }[] {
+  return suggestions.map((suggestion) => {
+    const pendingAmount = pendingSettlementAmount(
+      settlements,
+      groupId,
+      suggestion.from,
+      suggestion.to,
+    )
+    return {
+      from: suggestion.from,
+      to: suggestion.to,
+      pendingAmount,
+      remainingAmount: Math.max(suggestion.amount - pendingAmount, 0),
+    }
+  })
+}
+
 export function migrateLegacySettlementGroups(
   settlements: Settlement[],
   groups: Group[],

@@ -34,8 +34,8 @@ export default function AppShell() {
       </main>
     )
   }
-  if (passwordRecovery) return <AuthPage passwordRecovery />
-  if (!isAuthenticated) return <AuthPage />
+  if (passwordRecovery) return <AuthPage key="password-recovery" passwordRecovery />
+  if (!isAuthenticated) return <AuthPage key="sign-in" />
   if (dataLoading) {
     return (
       <main className="backend-state" role="status" aria-live="polite">

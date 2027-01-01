@@ -5,12 +5,15 @@ import { t } from '../../i18n'
 import { useAppStore } from '../../store/appStore'
 import type { Settlement } from '../../types'
 import { parseMoneyToPaisa, localDate } from '../../utils/financial'
-import { sanitizePositiveAmount, translateMethod } from '../../utils/format'
+import { formatCurrency, sanitizePositiveAmount, translateMethod } from '../../utils/format'
 import { createSettlement, deleteSettlement } from '../../services/appDataService'
+import { calculateBalances, pendingSettlementAmount, simplifyDebts } from '../../lib/balances'
 
 export default function SettlementSheet() {
   const setSettlements = useAppStore((state) => state.setSettlements)
   const groups = useAppStore((state) => state.groups)
+  const expenses = useAppStore((state) => state.expenses)
+  const settlements = useAppStore((state) => state.settlements)
   const profiles = useAppStore((state) => state.profiles)
   const currentUser = useAppStore((state) => state.currentUser)
   const refreshData = useAppStore((state) => state.refreshData)
@@ -26,6 +29,18 @@ export default function SettlementSheet() {
   const [to, setTo] = useState(groups[0]?.memberIds.find((id) => id !== currentUser?.id) || '')
   const [amount, setAmount] = useState('')
   const [method, setMethod] = useState('bKash')
+  const group = groups.find((item) => item.id === groupId)
+  const pairPendingAmount =
+    group && currentUser && to
+      ? pendingSettlementAmount(settlements, group.id, currentUser.id, to)
+      : 0
+  const pairSuggestion =
+    group && currentUser && to
+      ? simplifyDebts(calculateBalances(expenses, settlements, group.id)).find(
+          (suggestion) => suggestion.from === currentUser.id && suggestion.to === to,
+        )
+      : undefined
+  const remainingSuggestedAmount = Math.max((pairSuggestion?.amount || 0) - pairPendingAmount, 0)
   const close = () => setSheet(null)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -50,6 +65,19 @@ export default function SettlementSheet() {
       return
     }
     if (!currentUser || busy) return
+    const currentPendingAmount = pendingSettlementAmount(settlements, groupId, from, to)
+    if (currentPendingAmount > 0) {
+      const currentSuggestion = simplifyDebts(
+        calculateBalances(expenses, settlements, groupId),
+      ).find((suggestion) => suggestion.from === from && suggestion.to === to)
+      const remainingAmount = Math.max((currentSuggestion?.amount || 0) - currentPendingAmount, 0)
+      if (paisa > remainingAmount) {
+        setError(
+          `${formatCurrency(currentPendingAmount, language)} ${t(language, 'awaitingConfirmation')}. ${t(language, 'remainingToRecord')}: ${formatCurrency(remainingAmount, language)}`,
+        )
+        return
+      }
+    }
     const settlement: Settlement = {
       id: crypto.randomUUID(),
       groupId,
@@ -186,6 +214,13 @@ export default function SettlementSheet() {
             </div>
             <div className="field">
               <label htmlFor="settlement-amount">{t(language, 'amount')}</label>
+              {pairPendingAmount > 0 && (
+                <div className="auth-message" role="status">
+                  {formatCurrency(pairPendingAmount, language)}{' '}
+                  {t(language, 'awaitingConfirmation')}. {t(language, 'remainingToRecord')}:{' '}
+                  {formatCurrency(remainingSuggestedAmount, language)}
+                </div>
+              )}
               <input
                 id="settlement-amount"
                 value={amount}
@@ -210,7 +245,10 @@ export default function SettlementSheet() {
                 ))}
               </select>
             </div>
-            <button className="primary-button full-button" disabled={busy}>
+            <button
+              className="primary-button full-button"
+              disabled={busy || (pairPendingAmount > 0 && remainingSuggestedAmount === 0)}
+            >
               {busy
                 ? language === 'bn'
                   ? 'সংরক্ষণ হচ্ছে…'

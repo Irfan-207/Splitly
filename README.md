@@ -3,13 +3,6 @@
 A mobile-first expense-sharing application using Supabase PostgreSQL for user data.
 Language and theme preferences are stored in browser `localStorage`.
 
-## Current authentication status
-
-The login, account creation, Google sign-in, and password reset controls are demo
-placeholders and are not connected in the UI. They do not authenticate, create an
-account, or send an email. Existing Supabase sessions can still be restored, and
-password updates from a valid recovery session use Supabase.
-
 ## Supabase setup
 
 1. Create a Supabase project.

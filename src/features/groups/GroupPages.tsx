@@ -1,11 +1,25 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ArrowUpRight, ChevronRight, MessageCircle, Pencil, Plus, UserPlus } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  MessageCircle,
+  Pencil,
+  Plus,
+  UserPlus,
+  X,
+} from 'lucide-react'
 import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { CategoryIcon } from '../../components/common/CategoryIcon'
 import { useAppStore } from '../../store/appStore'
-import { calculateBalances, simplifyDebts } from '../../lib/balances'
+import {
+  applyPendingSettlementsToSuggestions,
+  calculateBalances,
+  simplifyDebts,
+} from '../../lib/balances'
+import { confirmSettlement, deleteSettlement } from '../../services/appDataService'
 import {
   formatCurrency,
   formatDate,
@@ -85,6 +99,11 @@ export function GroupDetail() {
   const openExpenseEditor = useAppStore((state) => state.openExpenseEditor)
   const openGroupEditor = useAppStore((state) => state.openGroupEditor)
   const currentUser = useAppStore((state) => state.currentUser)
+  const setSettlements = useAppStore((state) => state.setSettlements)
+  const refreshData = useAppStore((state) => state.refreshData)
+  const notify = useAppStore((state) => state.notify)
+  const [busySettlementId, setBusySettlementId] = useState('')
+  const [settlementActionError, setSettlementActionError] = useState('')
   const group = groups.find((item) => item.id === groupId)
   useEffect(() => {
     setSelectedGroupId(groupId)
@@ -96,7 +115,65 @@ export function GroupDetail() {
 
   const groupExpenses = expenses.filter((expense) => expense.groupId === group.id)
   const balances = calculateBalances(groupExpenses, settlements, group.id)
-  const suggestions = simplifyDebts(balances)
+  const groupSettlements = settlements.filter((settlement) => settlement.groupId === group.id)
+  const pendingSettlements = groupSettlements
+    .filter((settlement) => settlement.status === 'pending')
+    .slice()
+    .sort((first, second) => second.date.localeCompare(first.date))
+  const suggestions = applyPendingSettlementsToSuggestions(
+    simplifyDebts(balances),
+    groupSettlements,
+    group.id,
+  )
+  const confirmPendingSettlement = async (settlementId: string) => {
+    if (!currentUser || busySettlementId) return
+    setBusySettlementId(settlementId)
+    setSettlementActionError('')
+    try {
+      await confirmSettlement(settlementId)
+      setSettlements((previous) =>
+        previous.map((item) =>
+          item.id === settlementId ? { ...item, status: 'confirmed' } : item,
+        ),
+      )
+      notify(t(language, 'settlementConfirmed'))
+      void refreshData(currentUser.id).catch((error) => {
+        notify(
+          error instanceof Error
+            ? `Confirmed, but refresh failed: ${error.message}`
+            : 'Confirmed, but could not refresh data',
+        )
+      })
+    } catch (error) {
+      setSettlementActionError(
+        error instanceof Error ? error.message : 'Unable to confirm settlement',
+      )
+    } finally {
+      setBusySettlementId('')
+    }
+  }
+  const cancelPendingSettlement = async (settlementId: string) => {
+    if (!currentUser || busySettlementId) return
+    if (!window.confirm(t(language, 'confirmCancelSettlement'))) return
+    setBusySettlementId(settlementId)
+    setSettlementActionError('')
+    try {
+      await deleteSettlement(settlementId)
+      setSettlements((previous) => previous.filter((item) => item.id !== settlementId))
+      notify(t(language, 'settlementCancelled'))
+      void refreshData(currentUser.id).catch((error) => {
+        notify(
+          error instanceof Error
+            ? `Cancelled, but refresh failed: ${error.message}`
+            : 'Cancelled, but could not refresh data',
+        )
+      })
+    } catch (error) {
+      setSettlementActionError(error instanceof Error ? error.message : 'Unable to cancel payment')
+    } finally {
+      setBusySettlementId('')
+    }
+  }
   const openSheet = (sheet: 'members' | 'chat') => {
     setSelectedGroupId(group.id)
     setSheet(sheet)
@@ -181,6 +258,67 @@ export function GroupDetail() {
           </div>
         )}
       </div>
+      {pendingSettlements.length > 0 && (
+        <>
+          <div className="section-head">
+            <h2>{t(language, 'pendingSettlements')}</h2>
+          </div>
+          <div className="card list-card">
+            {settlementActionError && (
+              <div className="auth-error" role="alert">
+                {settlementActionError}
+              </div>
+            )}
+            {pendingSettlements.map((settlement) => {
+              const fromName =
+                profiles.find((person) => person.id === settlement.from)?.name || 'Unknown'
+              const toName =
+                profiles.find((person) => person.id === settlement.to)?.name || 'Unknown'
+              const busy = busySettlementId === settlement.id
+              return (
+                <div className="list-row" key={settlement.id}>
+                  <span className="row-main">
+                    <strong>
+                      {language === 'bn'
+                        ? `${fromName} ${toName}-কে পেমেন্ট পাঠিয়েছেন`
+                        : `${fromName} sent a payment to ${toName}`}
+                    </strong>
+                    <span>
+                      {formatCurrency(settlement.amount, language)}{' '}
+                      {t(language, 'awaitingConfirmation')} ·{' '}
+                      {formatDate(settlement.date, language)}
+                    </span>
+                  </span>
+                  {settlement.to === currentUser?.id && (
+                    <button
+                      type="button"
+                      className="small-button"
+                      disabled={Boolean(busySettlementId)}
+                      onClick={() => void confirmPendingSettlement(settlement.id)}
+                    >
+                      <Check size={15} />
+                      {busy
+                        ? t(language, 'confirmingSettlement')
+                        : t(language, 'confirmSettlement')}
+                    </button>
+                  )}
+                  {settlement.from === currentUser?.id && (
+                    <button
+                      type="button"
+                      className="small-button"
+                      disabled={Boolean(busySettlementId)}
+                      onClick={() => void cancelPendingSettlement(settlement.id)}
+                    >
+                      <X size={15} />
+                      {busy ? t(language, 'cancellingSettlement') : t(language, 'cancelSettlement')}
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </>
+      )}
       {suggestions.length > 0 && (
         <>
           <div className="section-head">
@@ -199,8 +337,14 @@ export function GroupDetail() {
                       : `${profiles.find((person) => person.id === suggestion.from)?.name} pays ${profiles.find((person) => person.id === suggestion.to)?.name}`}
                   </strong>
                   <span>{t(language, 'suggestedPayment')}</span>
+                  {suggestion.pendingAmount > 0 && (
+                    <span>
+                      {formatCurrency(suggestion.pendingAmount, language)}{' '}
+                      {t(language, 'awaitingConfirmation')}
+                    </span>
+                  )}
                 </span>
-                <strong>{formatCurrency(suggestion.amount, language)}</strong>
+                <strong>{formatCurrency(suggestion.remainingAmount, language)}</strong>
               </div>
             ))}
           </div>

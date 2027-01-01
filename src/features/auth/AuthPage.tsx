@@ -1,34 +1,47 @@
 import { useState, type FormEvent } from 'react'
 import { CircleDollarSign } from 'lucide-react'
-import { useAppStore } from '../../store/appStore'
+import {
+  getAuthErrorMessage,
+  sendPasswordReset,
+  signInWithGoogle,
+  signInWithPassword,
+  signUpWithPassword,
+  updatePassword,
+} from '../../services/authService'
 import { isSupabaseConfigured } from '../../services/supabaseClient'
-import { updatePassword } from '../../services/authService'
+import { useAppStore } from '../../store/appStore'
+
+type AuthMode = 'login' | 'register' | 'forgot' | 'recovery'
 
 export default function AuthPage({ passwordRecovery = false }: { passwordRecovery?: boolean }) {
   const language = useAppStore((state) => state.language)
   const setLanguage = useAppStore((state) => state.setLanguage)
   const authError = useAppStore((state) => state.authError)
+  const setAuthError = useAppStore((state) => state.setAuthError)
   const setPasswordRecovery = useAppStore((state) => state.setPasswordRecovery)
   const notify = useAppStore((state) => state.notify)
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'recovery'>(
-    passwordRecovery ? 'recovery' : 'login',
-  )
+  const [selectedMode, setMode] = useState<AuthMode>('login')
+  const mode: AuthMode = passwordRecovery ? 'recovery' : selectedMode
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+
   const copy = {
     login: language === 'bn' ? 'লগ ইন' : 'Welcome back',
     register: language === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create your account',
-    forgot: language === 'bn' ? 'পাসওয়ার্ড রিসেট (ডেমো)' : 'Reset password (demo only)',
+    forgot: language === 'bn' ? 'পাসওয়ার্ড রিসেট' : 'Reset password',
     recovery: language === 'bn' ? 'নতুন পাসওয়ার্ড' : 'Choose a new password',
   }
+
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     setError('')
     setMessage('')
+    setAuthError('')
+
     if (mode !== 'recovery' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError(language === 'bn' ? 'সঠিক ইমেইল দিন' : 'Enter a valid email')
       return
@@ -45,55 +58,51 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
       )
       return
     }
-    if (mode !== 'recovery') {
-      setMessage(
-        language === 'bn'
-          ? mode === 'forgot'
-            ? 'ডেমো মাত্র: পাসওয়ার্ড রিসেট সংযুক্ত নয়। কোনো ইমেইল পাঠানো হয়নি।'
-            : mode === 'register'
-              ? 'ডেমো মাত্র: অ্যাকাউন্ট তৈরি সংযুক্ত নয়। কোনো অ্যাকাউন্ট তৈরি হয়নি।'
-              : 'ডেমো মাত্র: লগ ইন সংযুক্ত নয়।'
-          : mode === 'forgot'
-            ? 'Demo only: password reset is not connected. No email was sent.'
-            : mode === 'register'
-              ? 'Demo only: account creation is not connected. No account was created.'
-              : 'Demo only: login is not connected.',
-      )
-      return
-    }
-    if (!isSupabaseConfigured) {
-      setError(
-        language === 'bn'
-          ? 'পাসওয়ার্ড পরিবর্তনের জন্য Supabase সংযোগ প্রয়োজন।'
-          : 'Password update requires a Supabase connection.',
-      )
-      return
-    }
+
     setBusy(true)
     try {
-      await updatePassword(password)
-      setPasswordRecovery(false)
-      notify(language === 'bn' ? 'পাসওয়ার্ড আপডেট হয়েছে' : 'Password updated')
+      if (mode === 'login') {
+        await signInWithPassword(email.trim(), password)
+      } else if (mode === 'register') {
+        const hasSession = await signUpWithPassword(email.trim(), password, name.trim())
+        if (!hasSession) {
+          setMessage(
+            language === 'bn'
+              ? 'নিবন্ধন সম্পন্ন হয়েছে। ইমেইল যাচাই প্রয়োজন হলে আপনার ইনবক্স দেখুন।'
+              : 'Registration submitted. If email confirmation is enabled, check your inbox.',
+          )
+        }
+      } else if (mode === 'forgot') {
+        await sendPasswordReset(email.trim())
+        setMessage(
+          language === 'bn'
+            ? 'এই ইমেইলে অ্যাকাউন্ট থাকলে পাসওয়ার্ড রিসেটের নির্দেশনা পাঠানো হবে।'
+            : 'If an account exists for this email, reset instructions will be sent.',
+        )
+      } else {
+        await updatePassword(password)
+        setPasswordRecovery(false)
+        notify(language === 'bn' ? 'পাসওয়ার্ড আপডেট হয়েছে' : 'Password updated')
+      }
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : language === 'bn'
-            ? 'পাসওয়ার্ড পরিবর্তন করা যায়নি'
-            : 'Unable to update password',
-      )
+      setError(getAuthErrorMessage(requestError))
     } finally {
       setBusy(false)
     }
   }
 
-  const signInGoogle = async () => {
+  const handleGoogleSignIn = async () => {
     setError('')
-    setMessage(
-      language === 'bn'
-        ? 'ডেমো মাত্র: Google দিয়ে লগ ইন সংযুক্ত নয়।'
-        : 'Demo only: Google sign-in is not connected.',
-    )
+    setMessage('')
+    setAuthError('')
+    setBusy(true)
+    try {
+      await signInWithGoogle()
+    } catch (requestError) {
+      setError(getAuthErrorMessage(requestError))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -113,13 +122,6 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
           {language === 'bn' ? 'English' : 'বাংলা'}
         </button>
         <h1>{copy[mode]}</h1>
-        {mode !== 'recovery' && (
-          <div className="auth-message" role="note">
-            {language === 'bn'
-              ? 'ডেমো মাত্র: লগ ইন, Google সাইন-ইন ও পাসওয়ার্ড রিসেট সংযুক্ত নয়।'
-              : 'Demo only: login, Google sign-in, and password reset are not connected.'}
-          </div>
-        )}
         {authError && (
           <div className="auth-error" role="alert">
             {authError}
@@ -139,8 +141,8 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
                   ? 'আপনার অ্যাকাউন্টের জন্য নতুন পাসওয়ার্ড দিন'
                   : 'Enter a new password for your account'
                 : language === 'bn'
-                  ? 'ডেমো: কোনো রিসেট ইমেইল পাঠানো হবে না'
-                  : 'Demo only: no password reset email will be sent'}
+                  ? 'আপনার অ্যাকাউন্টের ইমেইল দিন'
+                  : 'Enter your account email to receive reset instructions'}
         </p>
         <form className="auth-form" onSubmit={submit}>
           {mode === 'register' && (
@@ -213,25 +215,25 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
                 : 'Please wait…'
               : mode === 'login'
                 ? language === 'bn'
-                  ? 'লগ ইন (ডেমো)'
-                  : 'Log in (demo only)'
+                  ? 'লগ ইন'
+                  : 'Log in'
                 : mode === 'register'
                   ? language === 'bn'
-                    ? 'অ্যাকাউন্ট তৈরি (ডেমো)'
-                    : 'Create account (demo only)'
+                    ? 'অ্যাকাউন্ট তৈরি করুন'
+                    : 'Create account'
                   : mode === 'recovery'
                     ? language === 'bn'
                       ? 'পাসওয়ার্ড আপডেট'
                       : 'Update password'
                     : language === 'bn'
-                      ? 'পাসওয়ার্ড রিসেট (ডেমো)'
-                      : 'Reset password (demo only)'}
+                      ? 'পাসওয়ার্ড রিসেট'
+                      : 'Send reset instructions'}
           </button>
         </form>
         {mode === 'login' && (
           <>
             <button className="auth-link" type="button" onClick={() => setMode('forgot')}>
-              {language === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন? (ডেমো)' : 'Forgot password? (demo only)'}
+              {language === 'bn' ? 'পাসওয়ার্ড ভুলে গেছেন?' : 'Forgot password?'}
             </button>
             <div className="auth-divider">
               <span>{language === 'bn' ? 'অথবা' : 'or'}</span>
@@ -239,13 +241,11 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
             <button
               className="google-button"
               type="button"
-              onClick={() => void signInGoogle()}
+              onClick={() => void handleGoogleSignIn()}
               disabled={busy}
             >
               <span className="google-g">G</span>
-              {language === 'bn'
-                ? 'Google দিয়ে চালিয়ে যান (ডেমো)'
-                : 'Continue with Google (demo only)'}
+              {language === 'bn' ? 'Google দিয়ে চালিয়ে যান' : 'Continue with Google'}
             </button>
           </>
         )}

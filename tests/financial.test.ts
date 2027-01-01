@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Expense, Settlement } from '../src/types'
 import {
   calculateBalances,
+  applyPendingSettlementsToSuggestions,
   migrateLegacySettlementGroups,
   pairwiseBalance,
   simplifyDebts,
@@ -246,6 +247,44 @@ describe('balances, settlements, and debt simplification', () => {
     expect(balances.get('me')).toBe(50)
     expect(balances.get('maya')).toBe(-50)
     expect(pairwiseBalance([expense()], [pending], 'me', 'maya')).toBe(50)
+  })
+
+  it('shows a partial pending settlement and only suggests the remaining amount', () => {
+    const suggestions = applyPendingSettlementsToSuggestions(
+      [{ from: 'maya', to: 'me', amount: 100 }],
+      [
+        settlement({ from: 'maya', to: 'me', amount: 35, status: 'pending' }),
+        settlement({
+          id: 'other-group',
+          groupId: 'home',
+          from: 'maya',
+          to: 'me',
+          amount: 90,
+          status: 'pending',
+        }),
+        settlement({ id: 'reverse', from: 'me', to: 'maya', amount: 15, status: 'pending' }),
+      ],
+      'trip',
+    )
+
+    expect(suggestions).toEqual([
+      { from: 'maya', to: 'me', pendingAmount: 35, remainingAmount: 65 },
+    ])
+  })
+
+  it('shows a full pending settlement and suggests no duplicate payment', () => {
+    const suggestions = applyPendingSettlementsToSuggestions(
+      [{ from: 'maya', to: 'me', amount: 100 }],
+      [
+        settlement({ from: 'maya', to: 'me', amount: 40, status: 'pending' }),
+        settlement({ id: 'settlement-2', from: 'maya', to: 'me', amount: 60, status: 'pending' }),
+      ],
+      'trip',
+    )
+
+    expect(suggestions).toEqual([
+      { from: 'maya', to: 'me', pendingAmount: 100, remainingAmount: 0 },
+    ])
   })
 
   it('migrates only settlements whose members identify exactly one group', () => {
