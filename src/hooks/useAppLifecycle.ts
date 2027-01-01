@@ -21,6 +21,22 @@ export function useAppLifecycle() {
     void refreshData(currentUserId).catch(() => undefined)
   }, [clearUserData, currentUserId, refreshData])
 
+  // Pick up changes made by other users: every 20s and when the tab is focused.
+  // Paused while a sheet is open so a form is never changed while being filled in.
+  useEffect(() => {
+    if (!currentUserId) return
+    const sync = () => {
+      if (document.visibilityState !== 'visible' || useAppStore.getState().sheet) return
+      void refreshData(currentUserId).catch(() => undefined)
+    }
+    const timer = window.setInterval(sync, 20_000)
+    window.addEventListener('focus', sync)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', sync)
+    }
+  }, [currentUserId, refreshData])
+
   useEffect(() => {
     document.documentElement.lang = language
     document.documentElement.dir = 'ltr'
