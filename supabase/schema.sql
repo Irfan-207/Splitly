@@ -607,15 +607,14 @@ begin
 
   if p_expense_id is not null then
     select * into current_expense from public.expenses where id = p_expense_id for update;
-    if not found then
-      raise exception 'Expense not found';
-    end if;
-    if current_expense.created_by <> auth.uid()
-      and not public.is_group_admin(current_expense.group_id) then
-      raise exception 'You are not allowed to edit this expense';
-    end if;
-    if current_expense.group_id is distinct from p_group_id then
-      raise exception 'An expense cannot be moved to another group';
+    if found then
+      if current_expense.created_by <> auth.uid()
+        and not public.is_group_admin(current_expense.group_id) then
+        raise exception 'You are not allowed to edit this expense';
+      end if;
+      if current_expense.group_id is distinct from p_group_id then
+        raise exception 'An expense cannot be moved to another group';
+      end if;
     end if;
   end if;
 
@@ -663,8 +662,8 @@ begin
   if total_share <> p_amount_paisa then
     raise exception 'Participant shares must equal the expense amount';
   end if;
-  if p_expense_id is null then
-    p_expense_id := gen_random_uuid();
+  if p_expense_id is null or not exists (select 1 from public.expenses where id = p_expense_id) then
+    p_expense_id := coalesce(p_expense_id, gen_random_uuid());
     insert into public.expenses (id, group_id, created_by, title, amount_paisa, paid_by, expense_date, category, split_mode)
     values (p_expense_id, p_group_id, auth.uid(), trim(p_title), p_amount_paisa, p_paid_by, p_expense_date, coalesce(nullif(trim(p_category), ''), 'Other'), p_split_mode);
   else
@@ -938,7 +937,7 @@ create policy "Profiles are visible to self, friends, and group members"
     id = auth.uid()
     or exists (
       select 1 from public.friendships f
-      where f.status = 'accepted'
+      where f.status in ('pending', 'accepted')
         and ((f.requester_id = auth.uid() and f.addressee_id = profiles.id)
           or (f.addressee_id = auth.uid() and f.requester_id = profiles.id))
     )
@@ -1075,7 +1074,7 @@ create policy "Group members invite accepted friends"
     )
     and exists (
       select 1 from public.friendships f
-      where f.status = 'accepted'
+      where f.status in ('pending', 'accepted')
         and (
           (f.requester_id = auth.uid() and f.addressee_id = invitations.invitee_id)
           or (f.addressee_id = auth.uid() and f.requester_id = invitations.invitee_id)
