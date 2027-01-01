@@ -30,6 +30,7 @@ in English and Bangla, and financial amounts are calculated in integer paisa.
 
 ## Table of contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Technology stack](#technology-stack)
 - [Architecture and data](#architecture-and-data)
@@ -40,6 +41,31 @@ in English and Bangla, and financial amounts are calculated in integer paisa.
 - [Project structure](#project-structure)
 - [Roadmap ideas](#roadmap-ideas)
 - [Contributing](#contributing)
+
+## Screenshots
+
+The screenshots below show the running application with fictional sample data.
+
+<table>
+  <tr>
+    <th>Dashboard</th>
+    <th>Group details</th>
+  </tr>
+  <tr>
+    <td width="50%"><img src="./screenshots/dashboard.png" alt="Splitly dashboard with balance, monthly spending, chart, and recent expenses" width="100%" /></td>
+    <td width="50%"><img src="./screenshots/group-details.png" alt="Splitly group details with members, balances, pending settlement, and expense list" width="100%" /></td>
+  </tr>
+  <tr>
+    <th>Expense management</th>
+    <th>Settlement management</th>
+  </tr>
+  <tr>
+    <td width="50%"><img src="./screenshots/expense-management.png" alt="Splitly expense editor with split options and share preview" width="100%" /></td>
+    <td width="50%"><img src="./screenshots/settlement-management.png" alt="Splitly group settlement view with a pending payment awaiting receiver confirmation" width="100%" /></td>
+  </tr>
+</table>
+
+---
 
 ## Features
 
