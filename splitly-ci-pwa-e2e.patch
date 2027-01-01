@@ -1,0 +1,759 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+new file mode 100644
+index 0000000..4eb98cc
+--- /dev/null
++++ b/.github/workflows/ci.yml
+@@ -0,0 +1,21 @@
++name: CI
++on:
++  push:
++    branches: [main]
++  pull_request:
++    branches: [main]
++permissions:
++  contents: read
++jobs:
++  check:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++          cache: npm
++      - run: npm ci
++      - run: npm run lint
++      - run: npm test
++      - run: npm run build
+diff --git a/.gitignore b/.gitignore
+index a547bf3..0cfd15d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -22,3 +22,6 @@ dist-ssr
+ *.njsproj
+ *.sln
+ *.sw?
++
++test-results/
++playwright-report/
+diff --git a/README.md b/README.md
+index 4c90add..c370d60 100644
+--- a/README.md
++++ b/README.md
+@@ -3,6 +3,19 @@
+ A mobile-first expense-sharing application using Supabase PostgreSQL for user data.
+ Language and theme preferences are stored in browser `localStorage`.
+ 
++## Features
++
++- Groups, friends, invitations and group chat
++- Equal, exact and percentage splits in integer paisa
++- Settlements that the receiver confirms
++- Monthly PDF statements, English and Bangla interface
++
++## Security
++
++Row-level security limits data to the people involved. For example, only the receiver
++of a payment can confirm it. Database tests are in `supabase/tests/security.test.sql`
++(run with `supabase test db`).
++
+ ## Supabase setup
+ 
+ 1. Create a Supabase project.
+@@ -44,6 +57,17 @@ Monthly statement PDFs embed the OFL-licensed Noto Sans Bengali font. The curren
+ text renderer does not reliably shape Bengali conjuncts, so PDF content uses English
+ and `BDT`; the application interface remains localized.
+ 
++## End-to-end test
++
++Point `.env.local` at a test Supabase project, create a user with one group, then:
++
++```powershell
++npx playwright install chromium
++$env:E2E_EMAIL="test@example.com"
++$env:E2E_PASSWORD="your-test-password"
++npm run test:e2e
++```
++
+ ## Source structure
+ 
+ - `src/pages/` defines the React Router page routes.
+diff --git a/e2e/expense.e2e.ts b/e2e/expense.e2e.ts
+new file mode 100644
+index 0000000..0c870bd
+--- /dev/null
++++ b/e2e/expense.e2e.ts
+@@ -0,0 +1,24 @@
++import { expect, test } from '@playwright/test'
++
++// Use a TEST Supabase project. The account needs an existing group.
++const email = process.env.E2E_EMAIL
++const password = process.env.E2E_PASSWORD
++
++test('log in, add an expense, and keep it after reload', async ({ page }) => {
++  test.skip(!email || !password, 'Set E2E_EMAIL and E2E_PASSWORD')
++  const title = `E2E ${Date.now()}`
++
++  await page.goto('/')
++  await page.locator('#auth-email').fill(email!)
++  await page.locator('#auth-password').fill(password!)
++  await page.getByRole('button', { name: 'Log in', exact: true }).click()
++
++  await page.getByRole('button', { name: /add expense/i }).first().click()
++  await page.locator('#expense-title').fill(title)
++  await page.locator('#expense-amount').fill('100')
++  await page.getByRole('button', { name: 'Save expense' }).click()
++  await expect(page.getByText(title).first()).toBeVisible()
++
++  await page.reload()
++  await expect(page.getByText(title).first()).toBeVisible()
++})
+diff --git a/index.html b/index.html
+index 093c057..dde7039 100644
+--- a/index.html
++++ b/index.html
+@@ -5,6 +5,8 @@
+     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <meta name="theme-color" content="#15966d" />
++    <link rel="manifest" href="/manifest.webmanifest" />
++    <link rel="apple-touch-icon" href="/icon-192.png" />
+     <title>Splitly - Expense Sharing</title>
+   </head>
+   <body>
+diff --git a/package-lock.json b/package-lock.json
+index e564e3f..ac3411e 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -19,6 +19,7 @@
+         "zustand": "^5.1.0"
+       },
+       "devDependencies": {
++        "@playwright/test": "1.55.1",
+         "@tailwindcss/vite": "^4.3.5",
+         "@types/node": "^26.6.12",
+         "@types/react": "^19.3.3",
+@@ -942,9 +943,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -962,9 +960,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -982,9 +977,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1002,9 +994,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1022,9 +1011,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1042,9 +1028,6 @@
+         "s390x"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1062,9 +1045,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1082,9 +1062,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1162,6 +1139,22 @@
+         "node": "^20.19.0 || >=22.12.0"
+       }
+     },
++    "node_modules/@playwright/test": {
++      "version": "1.55.1",
++      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.55.1.tgz",
++      "integrity": "sha512-IVAh/nOJaw6W9g+RJVlIQJ6gSiER+ae6mKQ5CX1bERzQgbC1VSeBlwdvczT7pxb0GWiyrxH4TGKbMfDb4Sq/ig==",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "playwright": "1.55.1"
++      },
++      "bin": {
++        "playwright": "cli.js"
++      },
++      "engines": {
++        "node": ">=18"
++      }
++    },
+     "node_modules/@reduxjs/toolkit": {
+       "version": "2.16.0",
+       "resolved": "https://registry.npmjs.org/@reduxjs/toolkit/-/toolkit-2.16.0.tgz",
+@@ -1305,9 +1298,6 @@
+         "arm"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1322,9 +1312,6 @@
+         "arm"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1339,9 +1326,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1356,9 +1340,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1373,9 +1354,6 @@
+         "loong64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1390,9 +1368,6 @@
+         "loong64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1407,9 +1382,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1424,9 +1396,6 @@
+         "ppc64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1441,9 +1410,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1458,9 +1424,6 @@
+         "riscv64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1475,9 +1438,6 @@
+         "s390x"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1492,9 +1452,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1509,9 +1466,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1839,9 +1793,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1859,9 +1810,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1879,9 +1827,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -1899,9 +1844,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MIT",
+       "optional": true,
+       "os": [
+@@ -3441,9 +3383,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -3465,9 +3404,6 @@
+         "arm64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -3489,9 +3425,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "glibc"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -3513,9 +3446,6 @@
+         "x64"
+       ],
+       "dev": true,
+-      "libc": [
+-        "musl"
+-      ],
+       "license": "MPL-2.0",
+       "optional": true,
+       "os": [
+@@ -3763,6 +3693,53 @@
+         "url": "https://github.com/sponsors/jonschlinkert"
+       }
+     },
++    "node_modules/playwright": {
++      "version": "1.55.1",
++      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.55.1.tgz",
++      "integrity": "sha512-cJW4Xd/G3v5ovXtJJ52MAOclqeac9S/aGGgRzLabuF8TnIb6xHvMzKIa6JmrRzUkeXJgfL1MhukP0NK6l39h3A==",
++      "dev": true,
++      "license": "Apache-2.0",
++      "dependencies": {
++        "playwright-core": "1.55.1"
++      },
++      "bin": {
++        "playwright": "cli.js"
++      },
++      "engines": {
++        "node": ">=18"
++      },
++      "optionalDependencies": {
++        "fsevents": "2.3.2"
++      }
++    },
++    "node_modules/playwright-core": {
++      "version": "1.55.1",
++      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.55.1.tgz",
++      "integrity": "sha512-Z6Mh9mkwX+zxSlHqdr5AOcJnfp+xUWLCt9uKV18fhzA8eyxUd8NUWzAjxUh55RZKSYwDGX0cfaySdhZJGMoJ+w==",
++      "dev": true,
++      "license": "Apache-2.0",
++      "bin": {
++        "playwright-core": "cli.js"
++      },
++      "engines": {
++        "node": ">=18"
++      }
++    },
++    "node_modules/playwright/node_modules/fsevents": {
++      "version": "2.3.2",
++      "resolved": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.2.tgz",
++      "integrity": "sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==",
++      "dev": true,
++      "hasInstallScript": true,
++      "license": "MIT",
++      "optional": true,
++      "os": [
++        "darwin"
++      ],
++      "engines": {
++        "node": "^8.16.0 || ^10.6.0 || >=11.0.0"
++      }
++    },
+     "node_modules/postcss": {
+       "version": "8.5.35",
+       "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.35.tgz",
+diff --git a/package.json b/package.json
+index cfc9316..6e3d4d6 100644
+--- a/package.json
++++ b/package.json
+@@ -9,7 +9,8 @@
+     "lint": "oxlint",
+     "test": "vitest run",
+     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"*.{ts,json}\"",
+-    "preview": "vite preview"
++    "preview": "vite preview",
++    "test:e2e": "playwright test"
+   },
+   "dependencies": {
+     "@supabase/supabase-js": "^2.120.1",
+@@ -23,6 +24,7 @@
+     "zustand": "^5.1.0"
+   },
+   "devDependencies": {
++    "@playwright/test": "1.55.1",
+     "@tailwindcss/vite": "^4.3.5",
+     "@types/node": "^26.6.12",
+     "@types/react": "^19.3.3",
+diff --git a/playwright.config.ts b/playwright.config.ts
+new file mode 100644
+index 0000000..f4909aa
+--- /dev/null
++++ b/playwright.config.ts
+@@ -0,0 +1,12 @@
++import { defineConfig } from '@playwright/test'
++
++export default defineConfig({
++  testDir: './e2e',
++  testMatch: '*.e2e.ts',
++  use: { baseURL: 'http://localhost:5173', trace: 'retain-on-failure' },
++  webServer: {
++    command: 'npm run dev -- --port 5173 --strictPort',
++    url: 'http://localhost:5173',
++    reuseExistingServer: true,
++  },
++})
+diff --git a/public/icon-192.png b/public/icon-192.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..2c0d471bcdb4f4d281b564d1c17535d48fc904dc
+GIT binary patch
+literal 2753
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/icon-512.png b/public/icon-512.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..847a1e36f85077dd1b555add80daeccb1c564287
+GIT binary patch
+literal 7801
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/public/manifest.webmanifest b/public/manifest.webmanifest
+new file mode 100644
+index 0000000..a91c972
+--- /dev/null
++++ b/public/manifest.webmanifest
+@@ -0,0 +1,22 @@
++{
++  "name": "Splitly",
++  "short_name": "Splitly",
++  "start_url": "/",
++  "display": "standalone",
++  "background_color": "#ffffff",
++  "theme_color": "#15966d",
++  "icons": [
++    {
++      "src": "/icon-192.png",
++      "sizes": "192x192",
++      "type": "image/png",
++      "purpose": "any maskable"
++    },
++    {
++      "src": "/icon-512.png",
++      "sizes": "512x512",
++      "type": "image/png",
++      "purpose": "any maskable"
++    }
++  ]
++}
+\ No newline at end of file

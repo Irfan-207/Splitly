@@ -146,6 +146,12 @@ body {
   font-weight: 800;
   color: #35624f;
 }
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
 .page {
   max-width: 1180px;
   margin: 0 auto;
@@ -631,19 +637,19 @@ body {
   inset: 0;
   background: rgba(15, 30, 23, 0.32);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   backdrop-filter: blur(3px);
 }
 .sheet {
-  width: min(100%, 520px);
-  max-height: 92svh;
+  width: min(calc(100% - 32px), 520px);
+  max-height: 88svh;
   overflow: auto;
   overscroll-behavior: contain;
   background: #f8faf8;
-  border-radius: 24px 24px 0 0;
+  border-radius: 24px;
   padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
-  box-shadow: 0 -16px 40px rgba(20, 48, 34, 0.16);
+  box-shadow: 0 16px 40px rgba(20, 48, 34, 0.16);
 }
 .sheet.handle {
   padding-top: 0;
@@ -908,7 +914,7 @@ body {
   max-width: 520px;
 }
 .popup-sheet {
-  width: min(100%, 620px);
+  width: min(calc(100% - 32px), 620px);
   max-height: 88svh;
 }
 .popup-sheet .page {

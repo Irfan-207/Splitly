@@ -1,0 +1,47 @@
+diff --git a/src/hooks/useAppLifecycle.ts b/src/hooks/useAppLifecycle.ts
+index 704d6a4..3eb8382 100644
+--- a/src/hooks/useAppLifecycle.ts
++++ b/src/hooks/useAppLifecycle.ts
+@@ -21,6 +21,22 @@ export function useAppLifecycle() {
+     void refreshData(currentUserId).catch(() => undefined)
+   }, [clearUserData, currentUserId, refreshData])
+ 
++  // Pick up changes made by other users: every 20s and when the tab is focused.
++  // Paused while a sheet is open so a form is never changed while being filled in.
++  useEffect(() => {
++    if (!currentUserId) return
++    const sync = () => {
++      if (document.visibilityState !== 'visible' || useAppStore.getState().sheet) return
++      void refreshData(currentUserId).catch(() => undefined)
++    }
++    const timer = window.setInterval(sync, 20_000)
++    window.addEventListener('focus', sync)
++    return () => {
++      window.clearInterval(timer)
++      window.removeEventListener('focus', sync)
++    }
++  }, [currentUserId, refreshData])
++
+   useEffect(() => {
+     document.documentElement.lang = language
+     document.documentElement.dir = 'ltr'
+diff --git a/vite.config.ts b/vite.config.ts
+index 92353b8..0c50fd5 100644
+--- a/vite.config.ts
++++ b/vite.config.ts
+@@ -5,4 +5,15 @@ import tailwindcss from '@tailwindcss/vite'
+ // https://vite.dev/config/
+ export default defineConfig({
+   plugins: [react(), tailwindcss()],
++  build: {
++    rollupOptions: {
++      output: {
++        manualChunks(id) {
++          if (id.includes('node_modules/@supabase/')) return 'supabase'
++          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id))
++            return 'react'
++        },
++      },
++    },
++  },
+ })

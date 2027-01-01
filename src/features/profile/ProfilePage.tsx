@@ -1,11 +1,15 @@
-import { useState } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { Bell, ChevronRight, LogOut, Moon, Save, Settings, Sun, WalletCards } from 'lucide-react'
 import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { useAppStore } from '../../store/appStore'
 import { getErrorMessage } from '../../utils/errors'
 import { signOut } from '../../services/authService'
-import { updateOwnProfile } from '../../services/appDataService'
+import {
+  PROFILE_PHOTO_MAX_BYTES,
+  updateOwnProfile,
+  uploadProfilePhoto,
+} from '../../services/appDataService'
 
 export default function ProfilePage() {
   const dark = useAppStore((state) => state.dark)
@@ -17,11 +21,55 @@ export default function ProfilePage() {
   const setProfiles = useAppStore((state) => state.setProfiles)
   const refreshData = useAppStore((state) => state.refreshData)
   const notify = useAppStore((state) => state.notify)
+  const photoInputRef = useRef<HTMLInputElement>(null)
   const profile = profiles.find((person) => person.id === currentUser?.id)
   const [name, setName] = useState(profile?.name || currentUser?.name || '')
   const [username, setUsername] = useState(profile?.username || '')
   const [busy, setBusy] = useState(false)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [photoInstructionOpen, setPhotoInstructionOpen] = useState(false)
   const [error, setError] = useState('')
+
+  const saveProfilePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file || !currentUser || busy || photoBusy) return
+
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('')
+      setPhotoInstructionOpen(true)
+      return
+    }
+    if (file.size > PROFILE_PHOTO_MAX_BYTES) {
+      setError('')
+      setPhotoInstructionOpen(true)
+      return
+    }
+
+    setPhotoBusy(true)
+    setError('')
+    try {
+      const avatarUrl = await uploadProfilePhoto(currentUser.id, file)
+      setProfiles((previous) =>
+        previous.map((person) =>
+          person.id === currentUser.id ? { ...person, avatarUrl } : person,
+        ),
+      )
+      notify(t(language, 'photoSaved'))
+      void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
+        notify(
+          message
+            ? `Photo saved, but refresh failed: ${message}`
+            : 'Photo saved, but could not refresh data',
+        )
+      })
+    } catch (photoError) {
+      setError(getErrorMessage(photoError, 'Unable to save profile photo'))
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
 
   const enableBrowserNotifications = async () => {
     if (!('Notification' in window)) {
@@ -77,7 +125,16 @@ export default function ProfilePage() {
         )
       })
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to update your profile'))
+      const isUsernameTaken =
+        typeof requestError === 'object' &&
+        requestError !== null &&
+        'code' in requestError &&
+        requestError.code === '23505'
+      setError(
+        isUsernameTaken
+          ? t(language, 'usernameTaken')
+          : getErrorMessage(requestError, 'Unable to update your profile'),
+      )
     } finally {
       setBusy(false)
     }
@@ -105,6 +162,24 @@ export default function ProfilePage() {
         <div>
           <strong>{profile?.name || currentUser?.name}</strong>
           <div className="eyebrow">{currentUser?.email}</div>
+          <button
+            type="button"
+            className="small-button"
+            style={{ marginTop: 8 }}
+            onClick={() => photoInputRef.current?.click()}
+            disabled={busy || photoBusy}
+          >
+            {photoBusy ? t(language, 'savingPhoto') : t(language, 'changePhoto')}
+          </button>
+          <input
+            ref={photoInputRef}
+            id="profile-photo"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(event) => void saveProfilePhoto(event)}
+            disabled={busy || photoBusy}
+            style={{ display: 'none' }}
+          />
         </div>
       </div>
       <div className="section-head">
@@ -139,7 +214,7 @@ export default function ProfilePage() {
             {error}
           </div>
         )}
-        <button className="primary-button full-button" disabled={busy}>
+        <button className="primary-button full-button" disabled={busy || photoBusy}>
           <Save size={17} />
           {busy
             ? language === 'bn'
@@ -208,6 +283,34 @@ export default function ProfilePage() {
           </span>
         </button>
       </div>
+      {photoInstructionOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPhotoInstructionOpen(false)
+          }}
+        >
+          <div
+            className="sheet"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="photo-instruction-title"
+            aria-describedby="photo-instruction-message"
+          >
+            <div className="sheet-header">
+              <h2 id="photo-instruction-title">{t(language, 'photoInstructionTitle')}</h2>
+            </div>
+            <p id="photo-instruction-message">{t(language, 'photoInstruction')}</p>
+            <button
+              type="button"
+              className="primary-button full-button"
+              onClick={() => setPhotoInstructionOpen(false)}
+            >
+              {t(language, 'close')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

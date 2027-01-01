@@ -540,3 +540,30 @@ export async function updateOwnProfile(
     .eq('id', userId)
   if (error) throw error
 }
+
+export const PROFILE_PHOTO_MAX_BYTES = 5 * 1024 * 1024
+
+export async function uploadProfilePhoto(userId: string, file: File): Promise<string> {
+  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error('Choose a JPG, PNG, or WebP image')
+  }
+  if (file.size > PROFILE_PHOTO_MAX_BYTES) {
+    throw new Error('Profile photos must be 5 MB or smaller')
+  }
+
+  const client = requireSupabaseClient()
+  const path = `${userId}/avatar`
+  const { error: uploadError } = await client.storage.from('profile-photos').upload(path, file, {
+    cacheControl: '3600',
+    contentType: file.type,
+    upsert: true,
+  })
+  if (uploadError) throw uploadError
+
+  const publicUrl = client.storage.from('profile-photos').getPublicUrl(path).data.publicUrl
+  const avatarUrl = `${publicUrl}?v=${Date.now()}`
+  const { error } = await client.from('profiles').update({ avatar_url: avatarUrl }).eq('id', userId)
+  if (error) throw error
+  return avatarUrl
+}

@@ -1102,6 +1102,33 @@ create policy "Members create messages as themselves"
 create policy "Senders delete their own messages"
   on public.chat_messages for delete to authenticated using (sender_id = auth.uid());
 
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'profile-photos',
+  'profile-photos',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Users read their own profile photos" on storage.objects;
+create policy "Users read their own profile photos"
+  on storage.objects for select to authenticated
+  using (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "Users upload their own profile photos" on storage.objects;
+create policy "Users upload their own profile photos"
+  on storage.objects for insert to authenticated
+  with check (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists "Users update their own profile photos" on storage.objects;
+create policy "Users update their own profile photos"
+  on storage.objects for update to authenticated
+  using (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
 revoke all on public.profiles, public.groups, public.group_members, public.friendships,
   public.expenses, public.expense_participants, public.settlements, public.invitations,
   public.notifications, public.chat_messages from public, anon, authenticated;
@@ -1127,7 +1154,7 @@ begin
 end;
 $$;
 grant select (id, username, display_name, avatar_url) on public.profiles to authenticated;
-grant update (display_name, username) on public.profiles to authenticated;
+grant update (display_name, username, avatar_url) on public.profiles to authenticated;
 grant select, delete on public.groups to authenticated;
 grant update (name, category, icon) on public.groups to authenticated;
 grant select on public.group_members to authenticated;
