@@ -1,9 +1,22 @@
+import { localDate } from '../utils/financial'
+import { migrateLegacySettlementGroups } from '../lib/balances'
 import { create } from 'zustand'
 import { readStoredValue, writeStoredValue } from '../services/browserStorage'
 import { loadAppData, type AppData } from '../services/appDataService'
 import { isSupabaseConfigured } from '../services/supabaseClient'
 import type { Language } from '../i18n'
-import type { AppNotification, AuthUser, ChatMessage, Expense, FriendRequest, Group, GroupInvitation, Person, Settlement, SheetType } from '../types'
+import type {
+  AppNotification,
+  AuthUser,
+  ChatMessage,
+  Expense,
+  FriendRequest,
+  Group,
+  GroupInvitation,
+  Person,
+  Settlement,
+  SheetType,
+} from '../types'
 
 type Updater<T> = T | ((previous: T) => T)
 type AuthStatus = 'loading' | 'unauthenticated' | 'authenticated' | 'unconfigured'
@@ -100,68 +113,95 @@ export const useAppStore = create<AppState>((set, get) => ({
   dark: readStoredValue('splitwise-theme-dark', false),
   language: readStoredValue('splitwise-language', 'en'),
   sheet: null,
-  statementMonth: new Date().toISOString().slice(0, 7),
+  statementMonth: localDate().slice(0, 7),
   toastMessage: '',
   undoAction: null,
   dataLoading: false,
   dataLoaded: false,
   dataError: '',
-  setExpenses: value => set(state => ({ expenses: resolve(value, state.expenses) })),
-  setGroups: value => set(state => ({ groups: resolve(value, state.groups) })),
-  setSettlements: value => set(state => ({ settlements: resolve(value, state.settlements) })),
-  setChatMessages: value => set(state => ({ chatMessages: resolve(value, state.chatMessages) })),
-  setProfiles: value => set(state => ({ profiles: resolve(value, state.profiles) })),
-  setFriendRequests: value => set(state => ({ friendRequests: resolve(value, state.friendRequests) })),
-  setFriends: value => set(state => ({ friends: resolve(value, state.friends) })),
-  setInvitations: value => set(state => ({ invitations: resolve(value, state.invitations) })),
-  setNotifications: value => set(state => ({ notifications: resolve(value, state.notifications) })),
-  setAuthStatus: authStatus => set({ authStatus }),
-  setAuthError: authError => set({ authError }),
-  setPasswordRecovery: passwordRecovery => set({ passwordRecovery }),
-  setSession: currentUser => set(state => ({
-    currentUser,
-    isAuthenticated: currentUser !== null,
-    authStatus: currentUser ? 'authenticated' : 'unauthenticated',
-    authError: '',
-    ...(currentUser?.id !== state.currentUser?.id ? emptyUserData() : {}),
-    dataLoading: Boolean(currentUser) && currentUser?.id !== state.currentUser?.id,
-    dataLoaded: currentUser?.id === state.currentUser?.id && state.dataLoaded,
-    dataError: '',
-  })),
-  setAppData: data => set({ ...data, dataLoading: false, dataLoaded: true, dataError: '' }),
-  clearUserData: () => set({ ...emptyUserData(), dataLoading: false, dataLoaded: false, dataError: '' }),
-  refreshData: async userId => {
+  setExpenses: (value) => set((state) => ({ expenses: resolve(value, state.expenses) })),
+  setGroups: (value) => set((state) => ({ groups: resolve(value, state.groups) })),
+  setSettlements: (value) =>
+    set((state) => ({
+      settlements: migrateLegacySettlementGroups(resolve(value, state.settlements), state.groups),
+    })),
+  setChatMessages: (value) =>
+    set((state) => ({ chatMessages: resolve(value, state.chatMessages) })),
+  setProfiles: (value) => set((state) => ({ profiles: resolve(value, state.profiles) })),
+  setFriendRequests: (value) =>
+    set((state) => ({ friendRequests: resolve(value, state.friendRequests) })),
+  setFriends: (value) => set((state) => ({ friends: resolve(value, state.friends) })),
+  setInvitations: (value) => set((state) => ({ invitations: resolve(value, state.invitations) })),
+  setNotifications: (value) =>
+    set((state) => ({ notifications: resolve(value, state.notifications) })),
+  setAuthStatus: (authStatus) => set({ authStatus }),
+  setAuthError: (authError) => set({ authError }),
+  setPasswordRecovery: (passwordRecovery) => set({ passwordRecovery }),
+  setSession: (currentUser) =>
+    set((state) => ({
+      currentUser,
+      isAuthenticated: currentUser !== null,
+      authStatus: currentUser ? 'authenticated' : 'unauthenticated',
+      authError: '',
+      ...(currentUser?.id !== state.currentUser?.id ? emptyUserData() : {}),
+      dataLoading: Boolean(currentUser) && currentUser?.id !== state.currentUser?.id,
+      dataLoaded: currentUser?.id === state.currentUser?.id && state.dataLoaded,
+      dataError: '',
+    })),
+  setAppData: (data) =>
+    set({
+      ...data,
+      settlements: migrateLegacySettlementGroups(data.settlements, data.groups),
+      dataLoading: false,
+      dataLoaded: true,
+      dataError: '',
+    }),
+  clearUserData: () =>
+    set({ ...emptyUserData(), dataLoading: false, dataLoaded: false, dataError: '' }),
+  refreshData: async (userId) => {
     if (get().currentUser?.id !== userId) return
-    set(state => ({ dataLoading: state.dataLoaded ? state.dataLoading : true, dataError: '' }))
+    set((state) => ({ dataLoading: state.dataLoaded ? state.dataLoading : true, dataError: '' }))
     try {
       const data = await loadAppData(userId)
-      if (get().currentUser?.id === userId) set({ ...data, dataLoading: false, dataLoaded: true, dataError: '' })
+      if (get().currentUser?.id === userId)
+        set({
+          ...data,
+          settlements: migrateLegacySettlementGroups(data.settlements, data.groups),
+          dataLoading: false,
+          dataLoaded: true,
+          dataError: '',
+        })
     } catch (error) {
       const message = getErrorMessage(error)
       if (get().currentUser?.id === userId) set({ dataLoading: false, dataError: message })
       throw error
     }
   },
-  setDataError: dataError => set({ dataError }),
-  setSelectedGroupId: value => set(state => ({ selectedGroupId: resolve(value, state.selectedGroupId) })),
-  setDark: value => set(state => {
-    const dark = resolve(value, state.dark)
-    writeStoredValue('splitwise-theme-dark', dark)
-    return { dark }
-  }),
-  setLanguage: value => set(state => {
-    const language = resolve(value, state.language)
-    writeStoredValue('splitwise-language', language)
-    return { language }
-  }),
-  setSheet: value => set(state => ({
-    sheet: value,
-    editingExpenseId: value === 'expense' ? state.editingExpenseId : null,
-    editingGroupId: value === 'group' ? state.editingGroupId : null,
-  })),
-  openExpenseEditor: expenseId => set({ sheet: 'expense', editingExpenseId: expenseId || null }),
-  openGroupEditor: groupId => set({ sheet: 'group', editingGroupId: groupId || null }),
-  setStatementMonth: value => set(state => ({ statementMonth: resolve(value, state.statementMonth) })),
+  setDataError: (dataError) => set({ dataError }),
+  setSelectedGroupId: (value) =>
+    set((state) => ({ selectedGroupId: resolve(value, state.selectedGroupId) })),
+  setDark: (value) =>
+    set((state) => {
+      const dark = resolve(value, state.dark)
+      writeStoredValue('splitwise-theme-dark', dark)
+      return { dark }
+    }),
+  setLanguage: (value) =>
+    set((state) => {
+      const language = resolve(value, state.language)
+      writeStoredValue('splitwise-language', language)
+      return { language }
+    }),
+  setSheet: (value) =>
+    set((state) => ({
+      sheet: value,
+      editingExpenseId: value === 'expense' ? state.editingExpenseId : null,
+      editingGroupId: value === 'group' ? state.editingGroupId : null,
+    })),
+  openExpenseEditor: (expenseId) => set({ sheet: 'expense', editingExpenseId: expenseId || null }),
+  openGroupEditor: (groupId) => set({ sheet: 'group', editingGroupId: groupId || null }),
+  setStatementMonth: (value) =>
+    set((state) => ({ statementMonth: resolve(value, state.statementMonth) })),
   notify: (message, undo) => {
     if (toastTimeout) window.clearTimeout(toastTimeout)
     set({ toastMessage: message, undoAction: undo || null })

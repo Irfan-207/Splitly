@@ -13,20 +13,23 @@ const hasValidSupabaseUrl = (() => {
   }
 })()
 
-export const supabase = hasValidSupabaseUrl && supabaseAnonKey
-  ? createClient(supabaseUrl as string, supabaseAnonKey, {
-      auth: {
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        persistSession: true,
-      },
-    })
-  : null
+export const supabase =
+  hasValidSupabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl as string, supabaseAnonKey, {
+        auth: {
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          persistSession: true,
+        },
+      })
+    : null
 export const isSupabaseConfigured = supabase !== null
 
 export function requireSupabaseClient() {
   if (!supabase) {
-    throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.local.')
+    throw new Error(
+      'Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.local.',
+    )
   }
   return supabase
 }

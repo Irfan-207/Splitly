@@ -1,0 +1,155 @@
+diff --git a/src/features/expenses/ExpenseSheets.tsx b/src/features/expenses/ExpenseSheets.tsx
+index ddf8bf4..ad4a4f5 100644
+--- a/src/features/expenses/ExpenseSheets.tsx
++++ b/src/features/expenses/ExpenseSheets.tsx
+@@ -5,7 +5,7 @@ import { t } from '../../i18n'
+ import { CategoryIcon } from '../../components/common/CategoryIcon'
+ import { useAppStore } from '../../store/appStore'
+ import type { Expense, ExpenseShare, SplitMode } from '../../types'
+-import { parseMoneyToPaisa, percentageOf, roundedAverage, splitByPercentages, splitEqually, splitExactly, summarizeMonth } from '../../utils/financial'
++import { parseMoneyToPaisa, percentageOf, roundedAverage, splitByPercentages, splitEqually, splitExactly, summarizeMonth, localDate } from '../../utils/financial'
+ import { categoryLabel, formatCurrency, sanitizePositiveAmount, translateContent } from '../../utils/format'
+ import { deleteExpense as deleteExpenseRecord, saveExpense } from '../../services/appDataService'
+ 
+@@ -115,7 +115,7 @@ export function ExpenseSheet() {
+       title: title.trim(),
+       amount: parsedAmount,
+       paidBy,
+-      date: editingExpense?.date || new Date().toISOString().slice(0, 10),
++      date: editingExpense?.date || localDate(),
+       groupId,
+       category,
+       participants: [...participants],
+diff --git a/src/features/friends/FriendsPage.tsx b/src/features/friends/FriendsPage.tsx
+index f0f0304..03efd9a 100644
+--- a/src/features/friends/FriendsPage.tsx
++++ b/src/features/friends/FriendsPage.tsx
+@@ -4,7 +4,7 @@ import { t } from '../../i18n'
+ import { Avatar } from '../../components/common/Avatar'
+ import { useAppStore } from '../../store/appStore'
+ import type { FriendRequest, Person } from '../../types'
+-import { calculateBalances } from '../../utils/financial'
++import { pairwiseBalance } from '../../utils/financial'
+ import { formatCurrency } from '../../utils/format'
+ import { respondToFriendRequest, searchProfiles, sendFriendRequest } from '../../services/appDataService'
+ 
+@@ -27,7 +27,6 @@ export default function FriendsPage() {
+   const [searchError, setSearchError] = useState('')
+   const [actionError, setActionError] = useState('')
+   const [busyRequestId, setBusyRequestId] = useState('')
+-  const balances = calculateBalances(expenses, settlements)
+   const normalizedSearch = search.toLowerCase().trim().replace(/^@/, '')
+   const friendPeople = friends.map(id => profiles.find(person => person.id === id)).filter((person): person is Person => !!person)
+   const incoming = friendRequests.filter(request => request.direction === 'incoming' && request.status === 'pending')
+@@ -131,8 +130,8 @@ export default function FriendsPage() {
+ 
+     <div className="section-head"><h2>{language === 'bn' ? 'আপনার বন্ধু' : 'Your friends'}</h2></div>
+     <div className="card list-card">{friendPeople.length > 0 ? friendPeople.map(person => {
+-      const balance = balances.get(person.id) || 0
+-      return <div className="list-row" key={person.id}><Avatar person={person} /><span className="row-main"><strong>{person.name}</strong><span>@{person.username} · {balance === 0 ? t(language, 'allSettled') : balance > 0 ? (language === 'bn' ? `আপনি ${person.name}-কে দেনা` : `You owe ${person.name}`) : (language === 'bn' ? `${person.name} আপনার কাছে ঋণী` : `${person.name} owes you`)}</span></span><span className={'row-amount ' + (balance > 0 ? 'negative' : 'positive')}>{balance === 0 ? '' : formatCurrency(Math.abs(balance), language)}</span></div>
++      const balance = pairwiseBalance(expenses, settlements, currentUser?.id || '', person.id)
++      return <div className="list-row" key={person.id}><Avatar person={person} /><span className="row-main"><strong>{person.name}</strong><span>@{person.username} · {balance === 0 ? t(language, 'allSettled') : balance < 0 ? (language === 'bn' ? `আপনি ${person.name}-কে দেনা` : `You owe ${person.name}`) : (language === 'bn' ? `${person.name} আপনার কাছে ঋণী` : `${person.name} owes you`)}</span></span><span className={'row-amount ' + (balance < 0 ? 'negative' : 'positive')}>{balance === 0 ? '' : formatCurrency(Math.abs(balance), language)}</span></div>
+     }) : <div className="empty">{language === 'bn' ? 'এখনও কোনো বন্ধু নেই' : 'No friends yet. Search for someone to connect.'}</div>}</div>
+   </div>
+ }
+diff --git a/src/features/settlements/SettlementSheet.tsx b/src/features/settlements/SettlementSheet.tsx
+index 99108cf..c3f2a09 100644
+--- a/src/features/settlements/SettlementSheet.tsx
++++ b/src/features/settlements/SettlementSheet.tsx
+@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
+ import { t } from '../../i18n'
+ import { useAppStore } from '../../store/appStore'
+ import type { Settlement } from '../../types'
+-import { parseMoneyToPaisa } from '../../utils/financial'
++import { parseMoneyToPaisa, localDate } from '../../utils/financial'
+ import { sanitizePositiveAmount, translateMethod } from '../../utils/format'
+ import { createSettlement, deleteSettlement } from '../../services/appDataService'
+ 
+@@ -38,7 +38,7 @@ export default function SettlementSheet() {
+       return
+     }
+     if (!currentUser || busy) return
+-    const settlement: Settlement = { id: crypto.randomUUID(), groupId, from, to, amount: paisa, method, date: new Date().toISOString().slice(0, 10) }
++    const settlement: Settlement = { id: crypto.randomUUID(), groupId, from, to, amount: paisa, method, date: localDate() }
+     setBusy(true)
+     setError('')
+     try {
+diff --git a/src/store/appStore.ts b/src/store/appStore.ts
+index eb4fd56..1c18959 100644
+--- a/src/store/appStore.ts
++++ b/src/store/appStore.ts
+@@ -1,3 +1,4 @@
++import { localDate } from '../utils/financial'
+ import { create } from 'zustand'
+ import { readStoredValue, writeStoredValue } from '../services/browserStorage'
+ import { loadAppData, type AppData } from '../services/appDataService'
+@@ -100,7 +101,7 @@ export const useAppStore = create<AppState>((set, get) => ({
+   dark: readStoredValue('splitwise-theme-dark', false),
+   language: readStoredValue('splitwise-language', 'en'),
+   sheet: null,
+-  statementMonth: new Date().toISOString().slice(0, 7),
++  statementMonth: localDate().slice(0, 7),
+   toastMessage: '',
+   undoAction: null,
+   dataLoading: false,
+diff --git a/src/utils/financial.ts b/src/utils/financial.ts
+index 57162ed..7e4c827 100644
+--- a/src/utils/financial.ts
++++ b/src/utils/financial.ts
+@@ -191,6 +191,26 @@ function validateSavedShares(expense: Expense): ExpenseShare[] {
+   return shares
+ }
+ 
++/** Direct balance between two people. Positive: friend owes me. Negative: I owe friend. */
++export function pairwiseBalance(expenses: Expense[], settlements: Settlement[], me: string, friend: string): Paisa {
++  let balance = 0n
++  expenses.forEach(expense => {
++    validateSavedShares(expense).forEach(share => {
++      if (expense.paidBy === me && share.personId === friend) balance += BigInt(share.amount)
++      if (expense.paidBy === friend && share.personId === me) balance -= BigInt(share.amount)
++    })
++  })
++  settlements.filter(settlement => settlement.groupId).forEach(settlement => {
++    if (settlement.from === me && settlement.to === friend) balance += BigInt(settlement.amount)
++    if (settlement.from === friend && settlement.to === me) balance -= BigInt(settlement.amount)
++  })
++  return Number(balance)
++}
++
++export function localDate(date: Date = new Date()): string {
++  return `${monthKey(date)}-${String(date.getDate()).padStart(2, '0')}`
++}
++
+ export function simplifyDebts(balances: Map<string, Paisa>): { from: string; to: string; amount: Paisa }[] {
+   const debtors: [string, bigint][] = []
+   const creditors: [string, bigint][] = []
+diff --git a/tests/financial.test.ts b/tests/financial.test.ts
+index dccae6e..b92ff6f 100644
+--- a/tests/financial.test.ts
++++ b/tests/financial.test.ts
+@@ -4,6 +4,8 @@ import {
+   calculateBalances,
+   compareTotalsTenthsPercent,
+   migrateLegacySettlementGroups,
++  localDate,
++  pairwiseBalance,
+   parseMoneyToPaisa,
+   roundedAverage,
+   simplifyDebts,
+@@ -248,3 +250,16 @@ describe('balances, settlements, and debt simplification', () => {
+     expect(summary.settlementTotal).toBe(75)
+   })
+ })
++
++describe('pairwiseBalance and localDate', () => {
++  it('counts only debts between the two people', () => {
++    const expenses = [expense(), expense({ id: 'expense-2', paidBy: 'arif', participants: ['arif', 'maya'] })]
++    expect(pairwiseBalance(expenses, [], 'me', 'maya')).toBe(50)
++    expect(pairwiseBalance(expenses, [], 'maya', 'me')).toBe(-50)
++    expect(pairwiseBalance(expenses, [], 'me', 'arif')).toBe(0)
++  })
++
++  it('uses the local calendar day', () => {
++    expect(localDate(new Date(2026, 11, 25, 0, 30))).toBe('2026-12-25')
++  })
++})

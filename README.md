@@ -1,6 +1,14 @@
 # Splitly
 
-A mobile-first expense-sharing application using Supabase Authentication and PostgreSQL.
+A mobile-first expense-sharing application using Supabase PostgreSQL for user data.
+Language and theme preferences are stored in browser `localStorage`.
+
+## Current authentication status
+
+The login, account creation, Google sign-in, and password reset controls are demo
+placeholders and are not connected in the UI. They do not authenticate, create an
+account, or send an email. Existing Supabase sessions can still be restored, and
+password updates from a valid recovery session use Supabase.
 
 ## Supabase setup
 
@@ -25,24 +33,31 @@ npm run dev
 
 Open the URL printed by Vite, usually `http://localhost:5173`. Without both Supabase
 environment values, the application displays the required setup instead of loading
-demo or browser-stored account data.
-
-Language and theme preferences are stored locally. Profiles, groups, memberships,
-expenses and their participant shares, friendships, invitations, settlements, group
-messages, and notifications are loaded from and saved to PostgreSQL. Existing browser
-demo records are not automatically imported into a Supabase account.
+account data. Profiles, groups, memberships, expenses and their participant shares,
+friendships, invitations, settlements, group messages, and notifications are loaded
+from and saved to PostgreSQL. Existing browser demo records are not automatically
+imported into a Supabase account.
 
 ## Tests
 
 ```powershell
 npm test
+npm run lint
 npm run build
+npm run format
 ```
+
+Monthly statement PDFs embed the OFL-licensed Noto Sans Bengali font. The current PDF
+text renderer does not reliably shape Bengali conjuncts, so PDF content uses English
+and `BDT`; the application interface remains localized.
 
 ## Source structure
 
-- `src/components/` contains shared UI and the application shell.
-- `src/features/` contains route pages and feature-specific sheets.
+- `src/pages/` defines the React Router page routes.
+- `src/components/` contains shared UI, charts, and the application shell.
+- `src/features/` contains page content and feature-specific sheets.
+- `src/hooks/` contains authentication, lifecycle, modal-focus, and date hooks.
+- `src/lib/` contains financial balances and PDF export helpers.
 - `src/services/` contains Supabase access and browser preference storage.
 - `src/store/appStore.ts` holds transient shared state and hydrated database records.
 - `src/utils/` contains financial calculations and display formatting.

@@ -8,20 +8,18 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"tests/**/*.ts\" \"*.{ts,json}\"",
     "preview": "vite preview"
   },
   "dependencies": {
-    "@hookform/resolvers": "^7.0.20",
     "@supabase/supabase-js": "^2.120.1",
     "framer-motion": "^15.0.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-hook-form": "^7.93.0",
     "react-router-dom": "^7.18.7",
     "recharts": "^3.11.3",
-    "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
@@ -31,9 +29,10 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "oxlint": "^1.97.0",
+    "prettier": "^3.10.3",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
-    "vitest": "^3.2.4",
-    "vite": "^5.4.21"
+    "vite": "^6.4.6",
+    "vitest": "^5.1.2"
   }
 }

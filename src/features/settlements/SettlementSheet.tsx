@@ -4,24 +4,26 @@ import { X } from 'lucide-react'
 import { t } from '../../i18n'
 import { useAppStore } from '../../store/appStore'
 import type { Settlement } from '../../types'
-import { parseMoneyToPaisa } from '../../utils/financial'
+import { parseMoneyToPaisa, localDate } from '../../utils/financial'
 import { sanitizePositiveAmount, translateMethod } from '../../utils/format'
 import { createSettlement, deleteSettlement } from '../../services/appDataService'
 
 export default function SettlementSheet() {
-  const setSettlements = useAppStore(state => state.setSettlements)
-  const groups = useAppStore(state => state.groups)
-  const profiles = useAppStore(state => state.profiles)
-  const currentUser = useAppStore(state => state.currentUser)
-  const refreshData = useAppStore(state => state.refreshData)
-  const language = useAppStore(state => state.language)
-  const setSheet = useAppStore(state => state.setSheet)
-  const notify = useAppStore(state => state.notify)
+  const setSettlements = useAppStore((state) => state.setSettlements)
+  const groups = useAppStore((state) => state.groups)
+  const profiles = useAppStore((state) => state.profiles)
+  const currentUser = useAppStore((state) => state.currentUser)
+  const refreshData = useAppStore((state) => state.refreshData)
+  const language = useAppStore((state) => state.language)
+  const setSheet = useAppStore((state) => state.setSheet)
+  const notify = useAppStore((state) => state.notify)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [groupId, setGroupId] = useState(groups[0]?.id || '')
-  const [from, setFrom] = useState(groups[0]?.memberIds[0] || '')
-  const [to, setTo] = useState(groups[0]?.memberIds[1] || '')
+  const [from, setFrom] = useState(
+    groups[0]?.memberIds.includes(currentUser?.id || '') ? currentUser?.id || '' : '',
+  )
+  const [to, setTo] = useState(groups[0]?.memberIds.find((id) => id !== currentUser?.id) || '')
   const [amount, setAmount] = useState('')
   const [method, setMethod] = useState('bKash')
   const close = () => setSheet(null)
@@ -32,48 +34,192 @@ export default function SettlementSheet() {
       setError(t(language, 'validAmount'))
       return
     }
-    const group = groups.find(item => item.id === groupId)
-    if (!group || from === to || !group.memberIds.includes(from) || !group.memberIds.includes(to)) {
-      setError(language === 'bn' ? 'একটি গ্রুপ এবং দুইজন আলাদা সদস্য নির্বাচন করুন' : 'Select a group and two different members')
+    const group = groups.find((item) => item.id === groupId)
+    if (
+      !group ||
+      from !== currentUser?.id ||
+      from === to ||
+      !group.memberIds.includes(from) ||
+      !group.memberIds.includes(to)
+    ) {
+      setError(
+        language === 'bn'
+          ? 'একটি গ্রুপ এবং দুইজন আলাদা সদস্য নির্বাচন করুন'
+          : 'Select a group and two different members',
+      )
       return
     }
     if (!currentUser || busy) return
-    const settlement: Settlement = { id: crypto.randomUUID(), groupId, from, to, amount: paisa, method, date: new Date().toISOString().slice(0, 10) }
+    const settlement: Settlement = {
+      id: crypto.randomUUID(),
+      groupId,
+      from,
+      to,
+      amount: paisa,
+      method,
+      date: localDate(),
+      status: 'pending',
+    }
     setBusy(true)
     setError('')
     try {
       await createSettlement(settlement, currentUser.id)
-      setSettlements(previous => [settlement, ...previous])
-      notify(t(language, 'settlementRecorded'), () => {
-        const undo = async () => {
-          try {
-            await deleteSettlement(settlement.id)
-            setSettlements(previous => previous.filter(item => item.id !== settlement.id))
-            await refreshData(currentUser.id)
-          } catch (undoError) {
-            notify(undoError instanceof Error ? `Undo failed: ${undoError.message}` : 'Undo failed')
+      setSettlements((previous) => [settlement, ...previous])
+      notify(
+        language === 'bn'
+          ? 'পেমেন্টটি গ্রহণের জন্য পাঠানো হয়েছে'
+          : 'Settlement sent for receiver confirmation',
+        () => {
+          const undo = async () => {
+            try {
+              await deleteSettlement(settlement.id)
+              setSettlements((previous) => previous.filter((item) => item.id !== settlement.id))
+              await refreshData(currentUser.id)
+            } catch (undoError) {
+              notify(
+                undoError instanceof Error ? `Undo failed: ${undoError.message}` : 'Undo failed',
+              )
+            }
           }
-        }
-        void undo()
-      })
+          void undo()
+        },
+      )
       close()
-      void refreshData(currentUser.id).catch(refreshError => {
-        notify(refreshError instanceof Error ? `Recorded, but refresh failed: ${refreshError.message}` : 'Recorded, but could not refresh data')
+      void refreshData(currentUser.id).catch((refreshError) => {
+        notify(
+          refreshError instanceof Error
+            ? `Recorded, but refresh failed: ${refreshError.message}`
+            : 'Recorded, but could not refresh data',
+        )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to record the settlement')
+      setError(
+        requestError instanceof Error ? requestError.message : 'Unable to record the settlement',
+      )
     } finally {
       setBusy(false)
     }
   }
-  return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) close() }}><motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="sheet"><div className="drag" /><div className="sheet-header"><h2>{t(language, 'recordSettlement')}</h2><button className="icon-button" onClick={close} aria-label={t(language, 'close')} disabled={busy}><X size={19} /></button></div>
-    {groups.length === 0 ? <div className="empty"><p>{language === 'bn' ? 'সেটেলমেন্টের আগে একটি গ্রুপ তৈরি করুন' : 'Create a group before recording a settlement'}</p><button className="primary-button" type="button" onClick={() => setSheet('group')}>{t(language, 'createGroup')}</button></div> : <form onSubmit={submit}>
-    {error && <div className="auth-error" role="alert">{error}</div>}
-    <div className="field"><label htmlFor="settlement-group">{t(language, 'groups')}</label><select id="settlement-group" value={groupId} onChange={event => { const nextGroupId = event.target.value; const memberIds = groups.find(group => group.id === nextGroupId)?.memberIds || []; setGroupId(nextGroupId); setFrom(memberIds[0] || ''); setTo(memberIds[1] || '') }}>{groups.map(group => <option value={group.id} key={group.id}>{group.name}</option>)}</select></div>
-    <div className="field"><label htmlFor="settlement-from">{t(language, 'paidBy')}</label><select id="settlement-from" value={from} onChange={event => setFrom(event.target.value)}>{(groups.find(group => group.id === groupId)?.memberIds || []).map(personId => { const person = profiles.find(item => item.id === personId); return person ? <option value={person.id} key={person.id}>{person.name}</option> : null })}</select></div>
-    <div className="field"><label htmlFor="settlement-to">{t(language, 'pay')}</label><select id="settlement-to" value={to} onChange={event => setTo(event.target.value)}>{(groups.find(group => group.id === groupId)?.memberIds || []).map(personId => { const person = profiles.find(item => item.id === personId); return person ? <option value={person.id} key={person.id}>{person.name}</option> : null })}</select></div>
-    <div className="field"><label htmlFor="settlement-amount">{t(language, 'amount')}</label><input id="settlement-amount" value={amount} onChange={event => setAmount(sanitizePositiveAmount(event.target.value))} type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]{0,2}" placeholder={language === 'bn' ? '৳ ০.০০' : '৳ 0.00'} /></div>
-    <div className="field"><label htmlFor="settlement-method">{t(language, 'method')}</label><select id="settlement-method" value={method} onChange={event => setMethod(event.target.value)}>{['Cash', 'bKash', 'Nagad', 'Bank transfer', 'Other'].map(value => <option value={value} key={value}>{translateMethod(language, value)}</option>)}</select></div>
-    <button className="primary-button full-button" disabled={busy}>{busy ? (language === 'bn' ? 'সংরক্ষণ হচ্ছে…' : 'Saving…') : t(language, 'recordSettlement')}</button>
-  </form>}</motion.div></div>
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
+    >
+      <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="sheet">
+        <div className="drag" />
+        <div className="sheet-header">
+          <h2>{t(language, 'recordSettlement')}</h2>
+          <button
+            className="icon-button"
+            onClick={close}
+            aria-label={t(language, 'close')}
+            disabled={busy}
+          >
+            <X size={19} />
+          </button>
+        </div>
+        {groups.length === 0 ? (
+          <div className="empty">
+            <p>
+              {language === 'bn'
+                ? 'সেটেলমেন্টের আগে একটি গ্রুপ তৈরি করুন'
+                : 'Create a group before recording a settlement'}
+            </p>
+            <button className="primary-button" type="button" onClick={() => setSheet('group')}>
+              {t(language, 'createGroup')}
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={submit}>
+            {error && (
+              <div className="auth-error" role="alert">
+                {error}
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="settlement-group">{t(language, 'groups')}</label>
+              <select
+                id="settlement-group"
+                value={groupId}
+                onChange={(event) => {
+                  const nextGroupId = event.target.value
+                  const memberIds =
+                    groups.find((group) => group.id === nextGroupId)?.memberIds || []
+                  setGroupId(nextGroupId)
+                  setFrom(memberIds.includes(currentUser?.id || '') ? currentUser?.id || '' : '')
+                  setTo(memberIds.find((id) => id !== currentUser?.id) || '')
+                }}
+              >
+                {groups.map((group) => (
+                  <option value={group.id} key={group.id}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="settlement-from">{t(language, 'paidBy')}</label>
+              <select id="settlement-from" value={from} disabled>
+                <option value={currentUser?.id || ''}>
+                  {profiles.find((item) => item.id === currentUser?.id)?.name ||
+                    currentUser?.name ||
+                    ''}
+                </option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="settlement-to">{t(language, 'pay')}</label>
+              <select id="settlement-to" value={to} onChange={(event) => setTo(event.target.value)}>
+                {(groups.find((group) => group.id === groupId)?.memberIds || [])
+                  .filter((personId) => personId !== currentUser?.id)
+                  .map((personId) => {
+                    const person = profiles.find((item) => item.id === personId)
+                    return person ? (
+                      <option value={person.id} key={person.id}>
+                        {person.name}
+                      </option>
+                    ) : null
+                  })}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="settlement-amount">{t(language, 'amount')}</label>
+              <input
+                id="settlement-amount"
+                value={amount}
+                onChange={(event) => setAmount(sanitizePositiveAmount(event.target.value))}
+                type="text"
+                inputMode="decimal"
+                pattern="[0-9]*[.]?[0-9]{0,2}"
+                placeholder={language === 'bn' ? '৳ ০.০০' : '৳ 0.00'}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="settlement-method">{t(language, 'method')}</label>
+              <select
+                id="settlement-method"
+                value={method}
+                onChange={(event) => setMethod(event.target.value)}
+              >
+                {['Cash', 'bKash', 'Nagad', 'Bank transfer', 'Other'].map((value) => (
+                  <option value={value} key={value}>
+                    {translateMethod(language, value)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="primary-button full-button" disabled={busy}>
+              {busy
+                ? language === 'bn'
+                  ? 'সংরক্ষণ হচ্ছে…'
+                  : 'Saving…'
+                : t(language, 'recordSettlement')}
+            </button>
+          </form>
+        )}
+      </motion.div>
+    </div>
+  )
 }

@@ -1,15 +1,37 @@
 import { t, type Language } from '../i18n'
 
-export const banglaMonths = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর']
-export const banglaWeekdays = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার']
+export const banglaMonths = [
+  'জানুয়ারি',
+  'ফেব্রুয়ারি',
+  'মার্চ',
+  'এপ্রিল',
+  'মে',
+  'জুন',
+  'জুলাই',
+  'আগস্ট',
+  'সেপ্টেম্বর',
+  'অক্টোবর',
+  'নভেম্বর',
+  'ডিসেম্বর',
+]
+export const banglaWeekdays = [
+  'রবিবার',
+  'সোমবার',
+  'মঙ্গলবার',
+  'বুধবার',
+  'বৃহস্পতিবার',
+  'শুক্রবার',
+  'শনিবার',
+]
 
 export function toBanglaNumber(value: string | number | bigint): string {
-  return String(value).replace(/\d/g, digit => '০১২৩৪৫৬৭৮৯'[Number(digit)])
+  return String(value).replace(/\d/g, (digit) => '০১২৩৪৫৬৭৮৯'[Number(digit)])
 }
 
 export function formatCurrency(paisa: number, language?: Language): string {
   const activeLanguage = language ?? (document.documentElement.lang === 'bn' ? 'bn' : 'en')
-  if (!Number.isSafeInteger(paisa)) throw new RangeError('Currency amount must be an integer number of paisa')
+  if (!Number.isSafeInteger(paisa))
+    throw new RangeError('Currency amount must be an integer number of paisa')
   const amount = BigInt(paisa)
   const negative = amount < 0n
   const absolute = negative ? -amount : amount
@@ -18,7 +40,9 @@ export function formatCurrency(paisa: number, language?: Language): string {
   if (activeLanguage === 'bn') {
     return `৳ ${negative ? '-' : ''}${toBanglaNumber(whole)}.${toBanglaNumber(fraction)}`
   }
-  const formattedWhole = new Intl.NumberFormat('en-BD', { maximumFractionDigits: 0 }).format(Number(whole))
+  const formattedWhole = new Intl.NumberFormat('en-BD', { maximumFractionDigits: 0 }).format(
+    Number(whole),
+  )
   return `৳ ${negative ? '-' : ''}${formattedWhole}.${fraction}`
 }
 
@@ -34,7 +58,8 @@ export function formatTenthsPercent(tenths: bigint, language: Language): string 
 export function formatDate(date: string, language?: Language): string {
   const parsed = new Date(`${date}T12:00:00`)
   const activeLanguage = language ?? (document.documentElement.lang === 'bn' ? 'bn' : 'en')
-  if (activeLanguage === 'bn') return `${toBanglaNumber(parsed.getDate())} ${banglaMonths[parsed.getMonth()]}`
+  if (activeLanguage === 'bn')
+    return `${toBanglaNumber(parsed.getDate())} ${banglaMonths[parsed.getMonth()]}`
   return new Intl.DateTimeFormat('en-BD', { day: 'numeric', month: 'short' }).format(parsed)
 }
 

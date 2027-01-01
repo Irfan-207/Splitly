@@ -7,16 +7,16 @@ import { signOut } from '../../services/authService'
 import { updateOwnProfile } from '../../services/appDataService'
 
 export default function ProfilePage() {
-  const dark = useAppStore(state => state.dark)
-  const setDark = useAppStore(state => state.setDark)
-  const language = useAppStore(state => state.language)
-  const setLanguage = useAppStore(state => state.setLanguage)
-  const currentUser = useAppStore(state => state.currentUser)
-  const profiles = useAppStore(state => state.profiles)
-  const setProfiles = useAppStore(state => state.setProfiles)
-  const refreshData = useAppStore(state => state.refreshData)
-  const notify = useAppStore(state => state.notify)
-  const profile = profiles.find(person => person.id === currentUser?.id)
+  const dark = useAppStore((state) => state.dark)
+  const setDark = useAppStore((state) => state.setDark)
+  const language = useAppStore((state) => state.language)
+  const setLanguage = useAppStore((state) => state.setLanguage)
+  const currentUser = useAppStore((state) => state.currentUser)
+  const profiles = useAppStore((state) => state.profiles)
+  const setProfiles = useAppStore((state) => state.setProfiles)
+  const refreshData = useAppStore((state) => state.refreshData)
+  const notify = useAppStore((state) => state.notify)
+  const profile = profiles.find((person) => person.id === currentUser?.id)
   const [name, setName] = useState(profile?.name || currentUser?.name || '')
   const [username, setUsername] = useState(profile?.username || '')
   const [busy, setBusy] = useState(false)
@@ -24,35 +24,60 @@ export default function ProfilePage() {
 
   const enableBrowserNotifications = async () => {
     if (!('Notification' in window)) {
-      notify(language === 'bn' ? 'এই ব্রাউজারে বিজ্ঞপ্তি সমর্থিত নয়' : 'Notifications are not supported in this browser')
+      notify(
+        language === 'bn'
+          ? 'এই ব্রাউজারে বিজ্ঞপ্তি সমর্থিত নয়'
+          : 'Notifications are not supported in this browser',
+      )
       return
     }
     try {
       const permission = await Notification.requestPermission()
-      if (permission === 'denied') notify(language === 'bn' ? 'বিজ্ঞপ্তির অনুমতি দেওয়া হয়নি' : 'Notification permission was denied')
+      if (permission === 'denied')
+        notify(
+          language === 'bn' ? 'বিজ্ঞপ্তির অনুমতি দেওয়া হয়নি' : 'Notification permission was denied',
+        )
     } catch (requestError) {
-      notify(requestError instanceof Error ? requestError.message : 'Unable to request notification permission')
+      notify(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Unable to request notification permission',
+      )
     }
   }
   const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!currentUser || !name.trim() || !/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
-      setError(language === 'bn' ? 'নাম দিন এবং ৩–৩০ অক্ষরের বৈধ ইউজারনেম লিখুন' : 'Enter a name and a username with 3–30 letters, numbers, or underscores')
+      setError(
+        language === 'bn'
+          ? 'নাম দিন এবং ৩–৩০ অক্ষরের বৈধ ইউজারনেম লিখুন'
+          : 'Enter a name and a username with 3–30 letters, numbers, or underscores',
+      )
       return
     }
     setBusy(true)
     setError('')
     try {
       await updateOwnProfile(currentUser.id, name, username)
-      setProfiles(previous => previous.map(person => person.id === currentUser.id
-        ? { ...person, name: name.trim(), username: username.trim().toLowerCase() }
-        : person))
+      setProfiles((previous) =>
+        previous.map((person) =>
+          person.id === currentUser.id
+            ? { ...person, name: name.trim(), username: username.trim().toLowerCase() }
+            : person,
+        ),
+      )
       notify(language === 'bn' ? 'প্রোফাইল আপডেট হয়েছে' : 'Profile updated')
-      void refreshData(currentUser.id).catch(refreshError => {
-        notify(refreshError instanceof Error ? `Profile saved, but refresh failed: ${refreshError.message}` : 'Profile saved, but could not refresh data')
+      void refreshData(currentUser.id).catch((refreshError) => {
+        notify(
+          refreshError instanceof Error
+            ? `Profile saved, but refresh failed: ${refreshError.message}`
+            : 'Profile saved, but could not refresh data',
+        )
       })
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to update your profile')
+      setError(
+        requestError instanceof Error ? requestError.message : 'Unable to update your profile',
+      )
     } finally {
       setBusy(false)
     }
@@ -68,19 +93,121 @@ export default function ProfilePage() {
     }
   }
 
-  return <div className="page"><p className="eyebrow">{t(language, 'account')}</p><h1 className="page-title">{t(language, 'profile')}</h1><div className="card" style={{ padding: 18, marginTop: 18, display: 'flex', alignItems: 'center', gap: 12 }}>{profile && <Avatar person={profile} size={56} />}<div><strong>{profile?.name || currentUser?.name}</strong><div className="eyebrow">{currentUser?.email}</div></div></div>
-    <div className="section-head"><h2>{language === 'bn' ? 'প্রোফাইল তথ্য' : 'Profile details'}</h2></div>
-    <form className="card form-card" onSubmit={saveProfile}>
-      <div className="field"><label htmlFor="profile-display-name">{language === 'bn' ? 'পূর্ণ নাম' : 'Display name'}</label><input id="profile-display-name" value={name} onChange={event => setName(event.target.value)} maxLength={80} required /></div>
-      <div className="field"><label htmlFor="profile-username">{t(language, 'username')}</label><input id="profile-username" value={username} onChange={event => setUsername(event.target.value)} maxLength={30} pattern="[a-zA-Z0-9_]{3,30}" required /></div>
-      {error && <div className="auth-error" role="alert">{error}</div>}
-      <button className="primary-button full-button" disabled={busy}><Save size={17} />{busy ? (language === 'bn' ? 'সংরক্ষণ হচ্ছে…' : 'Saving…') : (language === 'bn' ? 'প্রোফাইল সংরক্ষণ' : 'Save profile')}</button>
-    </form>
-    <div className="section-head"><h2>{t(language, 'settings')}</h2></div><div className="card list-card">
-    <button className="list-row" onClick={() => setDark(value => !value)}><span className="icon-box">{dark ? <Sun size={20} /> : <Moon size={20} />}</span><span className="row-main"><strong>{t(language, 'appearance')}</strong><span>{dark ? t(language, 'darkMode') : t(language, 'lightMode')}</span></span><ChevronRight size={18} /></button>
-    <button className="list-row" onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}><span className="icon-box"><Settings size={20} /></span><span className="row-main"><strong>{language === 'bn' ? 'ভাষা' : 'Language'}</strong><span>{language === 'bn' ? 'বাংলা · Bangla' : 'English · ইংরেজি'}</span></span><ChevronRight size={18} /></button>
-    <button className="list-row" onClick={() => void enableBrowserNotifications()}><span className="icon-box"><Bell size={20} /></span><span className="row-main"><strong>{language === 'bn' ? 'বিজ্ঞপ্তি' : 'Notifications'}</strong><span>{language === 'bn' ? 'মাস শেষের বিবরণী পেতে' : 'Enable monthly statement alerts'}</span></span><ChevronRight size={18} /></button>
-    <button className="list-row"><span className="icon-box"><WalletCards size={20} /></span><span className="row-main"><strong>{t(language, 'currency')}</strong><span>{t(language, 'currencyName')} (৳)</span></span><ChevronRight size={18} /></button>
-    <button className="list-row" onClick={() => void logOut()} disabled={busy} style={{ color: '#b54c4c' }}><span className="icon-box" style={{ background: '#faeded', color: '#b54c4c' }}><LogOut size={20} /></span><span className="row-main"><strong>{t(language, 'logout')}</strong></span></button>
-  </div></div>
+  return (
+    <div className="page">
+      <p className="eyebrow">{t(language, 'account')}</p>
+      <h1 className="page-title">{t(language, 'profile')}</h1>
+      <div
+        className="card"
+        style={{ padding: 18, marginTop: 18, display: 'flex', alignItems: 'center', gap: 12 }}
+      >
+        {profile && <Avatar person={profile} size={56} />}
+        <div>
+          <strong>{profile?.name || currentUser?.name}</strong>
+          <div className="eyebrow">{currentUser?.email}</div>
+        </div>
+      </div>
+      <div className="section-head">
+        <h2>{language === 'bn' ? 'প্রোফাইল তথ্য' : 'Profile details'}</h2>
+      </div>
+      <form className="card form-card" onSubmit={saveProfile}>
+        <div className="field">
+          <label htmlFor="profile-display-name">
+            {language === 'bn' ? 'পূর্ণ নাম' : 'Display name'}
+          </label>
+          <input
+            id="profile-display-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={80}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="profile-username">{t(language, 'username')}</label>
+          <input
+            id="profile-username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            maxLength={30}
+            pattern="[a-zA-Z0-9_]{3,30}"
+            required
+          />
+        </div>
+        {error && (
+          <div className="auth-error" role="alert">
+            {error}
+          </div>
+        )}
+        <button className="primary-button full-button" disabled={busy}>
+          <Save size={17} />
+          {busy
+            ? language === 'bn'
+              ? 'সংরক্ষণ হচ্ছে…'
+              : 'Saving…'
+            : language === 'bn'
+              ? 'প্রোফাইল সংরক্ষণ'
+              : 'Save profile'}
+        </button>
+      </form>
+      <div className="section-head">
+        <h2>{t(language, 'settings')}</h2>
+      </div>
+      <div className="card list-card">
+        <button className="list-row" onClick={() => setDark((value) => !value)}>
+          <span className="icon-box">{dark ? <Sun size={20} /> : <Moon size={20} />}</span>
+          <span className="row-main">
+            <strong>{t(language, 'appearance')}</strong>
+            <span>{dark ? t(language, 'darkMode') : t(language, 'lightMode')}</span>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+        <button className="list-row" onClick={() => setLanguage(language === 'en' ? 'bn' : 'en')}>
+          <span className="icon-box">
+            <Settings size={20} />
+          </span>
+          <span className="row-main">
+            <strong>{language === 'bn' ? 'ভাষা' : 'Language'}</strong>
+            <span>{language === 'bn' ? 'বাংলা · Bangla' : 'English · ইংরেজি'}</span>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+        <button className="list-row" onClick={() => void enableBrowserNotifications()}>
+          <span className="icon-box">
+            <Bell size={20} />
+          </span>
+          <span className="row-main">
+            <strong>{language === 'bn' ? 'বিজ্ঞপ্তি' : 'Notifications'}</strong>
+            <span>
+              {language === 'bn' ? 'মাস শেষের বিবরণী পেতে' : 'Enable monthly statement alerts'}
+            </span>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+        <button className="list-row">
+          <span className="icon-box">
+            <WalletCards size={20} />
+          </span>
+          <span className="row-main">
+            <strong>{t(language, 'currency')}</strong>
+            <span>{t(language, 'currencyName')} (৳)</span>
+          </span>
+          <ChevronRight size={18} />
+        </button>
+        <button
+          className="list-row"
+          onClick={() => void logOut()}
+          disabled={busy}
+          style={{ color: '#b54c4c' }}
+        >
+          <span className="icon-box" style={{ background: '#faeded', color: '#b54c4c' }}>
+            <LogOut size={20} />
+          </span>
+          <span className="row-main">
+            <strong>{t(language, 'logout')}</strong>
+          </span>
+        </button>
+      </div>
+    </div>
+  )
 }

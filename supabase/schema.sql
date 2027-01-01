@@ -67,8 +67,16 @@ create table if not exists public.settlements (
   amount_paisa bigint not null check (amount_paisa between 1 and 9007199254740991),
   method text not null,
   settled_on date not null default current_date,
+  status text not null default 'pending',
+  confirmed_by uuid references auth.users(id),
+  confirmed_at timestamptz,
   created_at timestamptz not null default now(),
-  check (from_user_id <> to_user_id)
+  check (from_user_id <> to_user_id),
+  constraint settlements_status_check check (status in ('pending', 'confirmed')),
+  constraint settlements_confirmation_state_check check (
+    (status = 'pending' and confirmed_by is null and confirmed_at is null)
+    or (status = 'confirmed' and confirmed_by is not null and confirmed_by = to_user_id and confirmed_at is not null)
+  )
 );
 
 create table if not exists public.invitations (
@@ -138,7 +146,15 @@ begin
     alter table public.group_members rename column profile_id to user_id;
   end if;
   alter table public.group_members add column if not exists user_id uuid references auth.users(id) on delete cascade;
+  alter table public.group_members add column if not exists role text not null default 'member';
   alter table public.group_members alter column user_id set not null;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.group_members'::regclass and conname = 'group_members_role_check') then
+    alter table public.group_members add constraint group_members_role_check check (role in ('owner', 'member'));
+  end if;
+  update public.group_members gm
+  set role = 'owner'
+  from public.groups g
+  where gm.group_id = g.id and gm.user_id = g.created_by and gm.role <> 'owner';
   alter table public.friendships add column if not exists updated_at timestamptz not null default now();
 
   for constraint_name in
@@ -223,11 +239,29 @@ begin
   alter table public.settlements add column if not exists to_user_id uuid references auth.users(id);
   alter table public.settlements add column if not exists created_by uuid references auth.users(id);
   alter table public.settlements add column if not exists settled_on date not null default current_date;
+  alter table public.settlements add column if not exists status text not null default 'confirmed';
+  alter table public.settlements add column if not exists confirmed_by uuid references auth.users(id);
+  alter table public.settlements add column if not exists confirmed_at timestamptz;
   alter table public.settlements alter column settled_on drop default;
   alter table public.settlements alter column settled_on type date using settled_on::date;
   alter table public.settlements alter column settled_on set default current_date;
   update public.settlements set created_by = from_user_id where created_by is null;
   alter table public.settlements alter column created_by set not null;
+  update public.settlements
+  set status = case when status = 'pending' then 'pending' else 'confirmed' end,
+      confirmed_by = case when status = 'pending' then null else coalesce(confirmed_by, to_user_id) end,
+      confirmed_at = case when status = 'pending' then null else coalesce(confirmed_at, created_at, now()) end;
+  alter table public.settlements alter column status set default 'pending';
+  alter table public.settlements alter column status set not null;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.settlements'::regclass and conname = 'settlements_status_check') then
+    alter table public.settlements add constraint settlements_status_check check (status in ('pending', 'confirmed'));
+  end if;
+  if not exists (select 1 from pg_constraint where conrelid = 'public.settlements'::regclass and conname = 'settlements_confirmation_state_check') then
+    alter table public.settlements add constraint settlements_confirmation_state_check check (
+      (status = 'pending' and confirmed_by is null and confirmed_at is null)
+      or (status = 'confirmed' and confirmed_by is not null and confirmed_by = to_user_id and confirmed_at is not null)
+    );
+  end if;
   if not exists (
     select 1 from pg_constraint where conrelid = 'public.settlements'::regclass
       and position('9007199254740991' in pg_get_constraintdef(oid)) > 0
@@ -426,7 +460,28 @@ as $$
   );
 $$;
 
-create or replace function public.create_group(p_name text, p_category text, p_icon text)
+create or replace function public.is_group_admin(target_group uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+set row_security = off
+as $$
+  select auth.uid() is not null and exists (
+    select 1 from public.group_members
+    where group_id = target_group and user_id = auth.uid() and role = 'owner'
+  );
+$$;
+
+drop function if exists public.create_group(text, text, text);
+
+create or replace function public.create_group(
+  p_name text,
+  p_category text,
+  p_icon text,
+  p_member_ids uuid[]
+)
 returns uuid
 language plpgsql
 security definer
@@ -441,12 +496,34 @@ begin
   if length(trim(p_name)) not between 1 and 100 then
     raise exception 'Group name must be between 1 and 100 characters';
   end if;
+  if exists (
+    select 1
+    from unnest(coalesce(p_member_ids, '{}'::uuid[])) as selected(member_id)
+    where selected.member_id is null
+      or selected.member_id = auth.uid()
+      or not exists (
+        select 1 from public.friendships f
+        where f.status = 'accepted'
+          and (
+            (f.requester_id = auth.uid() and f.addressee_id = selected.member_id)
+            or (f.addressee_id = auth.uid() and f.requester_id = selected.member_id)
+          )
+      )
+  ) then
+    raise exception 'Selected group members must be accepted friends';
+  end if;
 
   insert into public.groups (name, category, icon, created_by)
   values (trim(p_name), coalesce(nullif(trim(p_category), ''), 'Other'), coalesce(nullif(p_icon, ''), '👥'), auth.uid())
   returning id into new_group_id;
   insert into public.group_members (group_id, user_id, role)
   values (new_group_id, auth.uid(), 'owner');
+  insert into public.group_members (group_id, user_id, role)
+  select new_group_id, selected.member_id, 'member'
+  from (
+    select distinct member_id
+    from unnest(coalesce(p_member_ids, '{}'::uuid[])) as selected(member_id)
+  ) selected;
   return new_group_id;
 end;
 $$;
@@ -511,7 +588,7 @@ begin
     if jsonb_typeof(p_percentages) is distinct from 'object' then
       raise exception 'Enter percentages for each selected participant';
     end if;
-    if jsonb_object_length(p_percentages) <> participant_count or exists (
+    if (select count(*) from jsonb_object_keys(p_percentages)) <> participant_count or exists (
       select 1 from jsonb_each_text(p_percentages)
       where value !~ '^[0-9]{1,3}(\.[0-9]{1,2})?$'
         or (value ~ '^[0-9]{1,3}(\.[0-9]{1,2})?$' and value::numeric > 100)
@@ -534,7 +611,7 @@ begin
       raise exception 'Expense not found';
     end if;
     if current_expense.created_by <> auth.uid()
-      and not exists (select 1 from public.groups where id = current_expense.group_id and created_by = auth.uid()) then
+      and not public.is_group_admin(current_expense.group_id) then
       raise exception 'You are not allowed to edit this expense';
     end if;
     if current_expense.group_id is distinct from p_group_id then
@@ -630,11 +707,35 @@ begin
   if not found then
     raise exception 'Expense not found';
   end if;
-  if expense_creator <> auth.uid()
-    and not exists (select 1 from public.groups where id = expense_group and created_by = auth.uid()) then
+  if auth.uid() is null or (expense_creator <> auth.uid() and not public.is_group_admin(expense_group)) then
     raise exception 'You are not allowed to delete this expense';
   end if;
   delete from public.expenses where id = p_expense_id;
+end;
+$$;
+
+create or replace function public.confirm_settlement(p_settlement_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  settlement_rec public.settlements%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
+  select * into settlement_rec
+  from public.settlements
+  where id = p_settlement_id
+  for update;
+  if not found or settlement_rec.to_user_id <> auth.uid() or settlement_rec.status <> 'pending' then
+    raise exception 'Settlement not found or unavailable for confirmation';
+  end if;
+  update public.settlements
+  set status = 'confirmed', confirmed_by = auth.uid(), confirmed_at = now()
+  where id = p_settlement_id;
 end;
 $$;
 
@@ -659,10 +760,6 @@ begin
     if existing.status = 'accepted' then
       return existing.id;
     end if;
-    if existing.status = 'pending' and existing.addressee_id = auth.uid() then
-      update public.friendships set status = 'accepted' where id = existing.id;
-      return existing.id;
-    end if;
     if existing.status = 'pending' then
       raise exception 'A friend request is already pending';
     end if;
@@ -685,6 +782,9 @@ security definer
 set search_path = public, pg_temp
 as $$
 begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required';
+  end if;
   update public.friendships
   set status = case when p_accept then 'accepted' else 'rejected' end
   where id = p_request_id and addressee_id = auth.uid() and status = 'pending';
@@ -848,6 +948,9 @@ create policy "Profiles are visible to self, friends, and group members"
       where mine.user_id = auth.uid() and theirs.user_id = profiles.id
     )
   );
+create policy "Users create their own profile"
+  on public.profiles for insert to authenticated
+  with check (id = auth.uid());
 create policy "Users update their own profile"
   on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
 
@@ -857,22 +960,73 @@ create policy "Members read their groups"
     public.is_group_member(id)
     or exists (select 1 from public.invitations i where i.group_id = groups.id and i.invitee_id = auth.uid() and i.status = 'pending')
   );
+create policy "Users create groups as themselves"
+  on public.groups for insert to authenticated
+  with check (created_by = auth.uid());
 create policy "Group creators update their groups"
-  on public.groups for update to authenticated using (created_by = auth.uid()) with check (created_by = auth.uid());
+  on public.groups for update to authenticated
+  using (created_by = auth.uid() and public.is_group_admin(id))
+  with check (created_by = auth.uid() and public.is_group_admin(id));
 create policy "Group creators delete their groups"
-  on public.groups for delete to authenticated using (created_by = auth.uid());
+  on public.groups for delete to authenticated using (created_by = auth.uid() and public.is_group_admin(id));
 
 create policy "Members read group memberships"
   on public.group_members for select to authenticated using (public.is_group_member(group_id));
+create policy "Group admins add members with accepted invitations"
+  on public.group_members for insert to authenticated
+  with check (
+    public.is_group_admin(group_id)
+    and role = 'member'
+    and exists (
+      select 1 from public.invitations i
+      where i.group_id = group_members.group_id
+        and i.invitee_id = group_members.user_id
+        and i.status = 'accepted'
+    )
+  );
+create policy "Group admins update other member roles"
+  on public.group_members for update to authenticated
+  using (public.is_group_admin(group_id) and user_id <> auth.uid())
+  with check (public.is_group_admin(group_id) and user_id <> auth.uid() and role in ('owner', 'member'));
+create policy "Group admins remove other members"
+  on public.group_members for delete to authenticated
+  using (public.is_group_admin(group_id) and user_id <> auth.uid());
 
 create policy "Users read their friend relationships"
   on public.friendships for select to authenticated using (requester_id = auth.uid() or addressee_id = auth.uid());
+create policy "Users send pending friend requests"
+  on public.friendships for insert to authenticated
+  with check (requester_id = auth.uid() and addressee_id <> auth.uid() and status = 'pending');
+create policy "Only addressees can accept or reject pending requests"
+  on public.friendships for update to authenticated
+  using (addressee_id = auth.uid() and status = 'pending')
+  with check (addressee_id = auth.uid() and status in ('accepted', 'rejected'));
 
 create policy "Group members read expenses"
   on public.expenses for select to authenticated using (public.is_group_member(group_id));
-create policy "Creators or group owners delete expenses"
+create policy "Members create expenses as themselves"
+  on public.expenses for insert to authenticated
+  with check (
+    created_by = auth.uid()
+    and public.is_group_member(group_id)
+    and exists (
+      select 1 from public.group_members gm
+      where gm.group_id = expenses.group_id and gm.user_id = expenses.paid_by
+    )
+  );
+create policy "Creators or group admins update expenses"
+  on public.expenses for update to authenticated
+  using (
+    public.is_group_member(group_id)
+    and (created_by = auth.uid() or public.is_group_admin(group_id))
+  )
+  with check (
+    public.is_group_member(group_id)
+    and (created_by = auth.uid() or public.is_group_admin(group_id))
+  );
+create policy "Creators or group admins delete expenses"
   on public.expenses for delete to authenticated
-  using (created_by = auth.uid() or public.is_group_owner(group_id));
+  using (created_by = auth.uid() or public.is_group_admin(group_id));
 
 create policy "Group members read expense participants"
   on public.expense_participants for select to authenticated
@@ -884,17 +1038,57 @@ create policy "Group members create settlements"
   on public.settlements for insert to authenticated
   with check (
     created_by = auth.uid()
+    and from_user_id = auth.uid()
     and public.is_group_member(group_id)
+    and status = 'pending'
+    and confirmed_by is null
+    and confirmed_at is null
     and exists (select 1 from public.group_members gm where gm.group_id = settlements.group_id and gm.user_id = settlements.from_user_id)
     and exists (select 1 from public.group_members gm where gm.group_id = settlements.group_id and gm.user_id = settlements.to_user_id)
   );
-create policy "Settlement creator or group owner deletes settlements"
+create policy "Only receivers confirm pending settlements"
+  on public.settlements for update to authenticated
+  using (to_user_id = auth.uid() and status = 'pending')
+  with check (
+    to_user_id = auth.uid()
+    and status = 'confirmed'
+    and confirmed_by = auth.uid()
+    and confirmed_at is not null
+  );
+create policy "Payers delete pending settlements and admins delete group settlements"
   on public.settlements for delete to authenticated
-  using (created_by = auth.uid() or public.is_group_owner(group_id));
+  using ((created_by = auth.uid() and status = 'pending') or public.is_group_admin(group_id));
 
 create policy "Invitation participants can read invitations"
   on public.invitations for select to authenticated
   using (invited_by = auth.uid() or invitee_id = auth.uid());
+create policy "Group members invite accepted friends"
+  on public.invitations for insert to authenticated
+  with check (
+    invited_by = auth.uid()
+    and status = 'pending'
+    and invitee_id <> auth.uid()
+    and public.is_group_member(group_id)
+    and not exists (
+      select 1 from public.group_members gm
+      where gm.group_id = invitations.group_id and gm.user_id = invitations.invitee_id
+    )
+    and exists (
+      select 1 from public.friendships f
+      where f.status = 'accepted'
+        and (
+          (f.requester_id = auth.uid() and f.addressee_id = invitations.invitee_id)
+          or (f.addressee_id = auth.uid() and f.requester_id = invitations.invitee_id)
+        )
+    )
+  );
+create policy "Only invitees respond to pending invitations"
+  on public.invitations for update to authenticated
+  using (invitee_id = auth.uid() and status = 'pending')
+  with check (invitee_id = auth.uid() and status in ('accepted', 'declined') and responded_at is not null);
+create policy "Inviters or admins delete pending invitations"
+  on public.invitations for delete to authenticated
+  using ((invited_by = auth.uid() and status = 'pending') or public.is_group_admin(group_id));
 
 create policy "Users read their notifications"
   on public.notifications for select to authenticated using (recipient_id = auth.uid());
@@ -918,7 +1112,12 @@ declare
 begin
   for restricted_column in
     select table_name, column_name from information_schema.columns
-    where table_schema = 'public' and table_name in ('profiles', 'invitations')
+    where table_schema = 'public'
+      and table_name = any (array[
+        'profiles', 'groups', 'group_members', 'friendships', 'expenses',
+        'expense_participants', 'settlements', 'invitations', 'notifications',
+        'chat_messages'
+      ])
   loop
     execute format(
       'revoke all privileges (%I) on table public.%I from public, anon, authenticated',
@@ -930,23 +1129,27 @@ end;
 $$;
 grant select (id, username, display_name, avatar_url) on public.profiles to authenticated;
 grant update (display_name, username) on public.profiles to authenticated;
-grant select, update, delete on public.groups to authenticated;
+grant select, delete on public.groups to authenticated;
+grant update (name, category, icon) on public.groups to authenticated;
 grant select on public.group_members to authenticated;
-grant select on public.friendships to authenticated;
+grant select, insert (requester_id, addressee_id, status), update (status) on public.friendships to authenticated;
 grant select on public.expenses to authenticated;
 grant select on public.expense_participants to authenticated;
 grant select, insert, delete on public.settlements to authenticated;
+grant update (status, confirmed_by, confirmed_at) on public.settlements to authenticated;
 grant select (id, group_id, invited_by, invitee_id, status, created_at) on public.invitations to authenticated;
 grant select, update (is_read) on public.notifications to authenticated;
 grant select, insert, delete on public.chat_messages to authenticated;
 
 revoke all on function public.touch_updated_at() from public, anon, authenticated;
 revoke all on function public.handle_new_auth_user() from public, anon, authenticated;
-revoke all on function public.create_group(text, text, text) from public, anon, authenticated;
+revoke all on function public.create_group(text, text, text, uuid[]) from public, anon, authenticated;
 revoke all on function public.is_group_member(uuid) from public, anon, authenticated;
 revoke all on function public.is_group_owner(uuid) from public, anon, authenticated;
+revoke all on function public.is_group_admin(uuid) from public, anon, authenticated;
 revoke all on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.delete_expense(uuid) from public, anon, authenticated;
+revoke all on function public.confirm_settlement(uuid) from public, anon, authenticated;
 revoke all on function public.send_friend_request(uuid) from public, anon, authenticated;
 revoke all on function public.respond_friend_request(uuid, boolean) from public, anon, authenticated;
 revoke all on function public.create_group_invitation(uuid, uuid) from public, anon, authenticated;
@@ -955,9 +1158,11 @@ revoke all on function public.search_profiles(text) from public, anon, authentic
 revoke all on function public.ensure_statement_notification(text) from public, anon, authenticated;
 grant execute on function public.is_group_member(uuid) to authenticated;
 grant execute on function public.is_group_owner(uuid) to authenticated;
-grant execute on function public.create_group(text, text, text) to authenticated;
+grant execute on function public.is_group_admin(uuid) to authenticated;
+grant execute on function public.create_group(text, text, text, uuid[]) to authenticated;
 grant execute on function public.save_expense(uuid, uuid, text, bigint, uuid, date, text, text, jsonb, jsonb) to authenticated;
 grant execute on function public.delete_expense(uuid) to authenticated;
+grant execute on function public.confirm_settlement(uuid) to authenticated;
 grant execute on function public.send_friend_request(uuid) to authenticated;
 grant execute on function public.respond_friend_request(uuid, boolean) to authenticated;
 grant execute on function public.create_group_invitation(uuid, uuid) to authenticated;

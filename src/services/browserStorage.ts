@@ -1,7 +1,7 @@
 export function readStoredValue<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key)
-    return raw ? JSON.parse(raw) as T : fallback
+    return raw ? (JSON.parse(raw) as T) : fallback
   } catch (error) {
     console.error(`Unable to read local data for "${key}"`, error)
     return fallback
