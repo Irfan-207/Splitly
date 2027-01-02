@@ -19,3 +19,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.8.0
+      - run: supabase db start
+      - run: supabase test db
