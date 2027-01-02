@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { createClient } from '@supabase/supabase-js'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
@@ -19,6 +20,7 @@ export const supabase =
         auth: {
           autoRefreshToken: true,
           detectSessionInUrl: true,
+          flowType: Capacitor.isNativePlatform() ? 'pkce' : 'implicit',
           persistSession: true,
         },
       })
