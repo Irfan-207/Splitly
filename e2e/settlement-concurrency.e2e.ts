@@ -36,6 +36,7 @@ test('serializes competing settlement inserts and confirmation', async () => {
     auth: { autoRefreshToken: false, persistSession: false },
   })
   let groupId = ''
+  let expenseId = ''
   let failure: unknown
 
   try {
@@ -54,6 +55,61 @@ test('serializes competing settlement inserts and confirmation', async () => {
     if (receiverLogin.error) throw receiverLogin.error
     const receiverId = receiverLogin.data.user?.id
     if (!receiverId) throw new Error('Test receiver sign-in returned no user')
+
+    const friendshipFilter =
+      `and(requester_id.eq.${payerId},addressee_id.eq.${receiverId}),` +
+      `and(requester_id.eq.${receiverId},addressee_id.eq.${payerId})`
+    const { data: existingFriendship, error: friendshipError } = await payer
+      .from('friendships')
+      .select('id,requester_id,addressee_id,status')
+      .or(friendshipFilter)
+      .maybeSingle()
+    if (friendshipError) throw friendshipError
+    if (existingFriendship?.status === 'rejected') {
+      throw new Error(
+        'The dedicated E2E accounts have a rejected friend request; resolve it before running this test',
+      )
+    }
+
+    let friendshipId = existingFriendship?.id
+    let friendshipAddresseeId = existingFriendship?.addressee_id
+    if (!existingFriendship) {
+      const request = await payer.rpc('send_friend_request', {
+        p_target_user: receiverId,
+      })
+      if (request.error) throw request.error
+      if (typeof request.data !== 'string') {
+        throw new Error('Friend request creation returned no friendship ID')
+      }
+      friendshipId = request.data
+      friendshipAddresseeId = receiverId
+    }
+
+    if (existingFriendship?.status !== 'accepted') {
+      if (!friendshipId || !friendshipAddresseeId) {
+        throw new Error('Friend request is missing its ID or addressee')
+      }
+      if (friendshipAddresseeId !== payerId && friendshipAddresseeId !== receiverId) {
+        throw new Error('Friend request has an unexpected addressee')
+      }
+      const addressee = friendshipAddresseeId === payerId ? payer : receiver
+      const acceptance = await addressee.rpc('respond_friend_request', {
+        p_request_id: friendshipId,
+        p_accept: true,
+      })
+      if (acceptance.error) throw acceptance.error
+    }
+
+    if (!friendshipId) throw new Error('Friend request setup returned no friendship ID')
+    const { data: acceptedFriendship, error: acceptedFriendshipError } = await payer
+      .from('friendships')
+      .select('status')
+      .eq('id', friendshipId)
+      .maybeSingle()
+    if (acceptedFriendshipError) throw acceptedFriendshipError
+    if (acceptedFriendship?.status !== 'accepted') {
+      throw new Error('The dedicated E2E accounts must be accepted friends before group creation')
+    }
 
     const createdGroup = await payer.rpc('create_group', {
       p_name: `TEST ONLY Settlement Concurrency ${Date.now()}`,
@@ -88,8 +144,19 @@ test('serializes competing settlement inserts and confirmation', async () => {
         { personId: receiverId, amount: 0 },
       ],
       p_percentages: {},
+      p_operation: 'create',
+      p_expected_updated_at: null,
     })
     if (savedExpense.error) throw savedExpense.error
+    if (
+      typeof savedExpense.data !== 'object' ||
+      savedExpense.data === null ||
+      !('id' in savedExpense.data) ||
+      typeof savedExpense.data.id !== 'string'
+    ) {
+      throw new Error('Test expense creation returned no expense ID')
+    }
+    expenseId = savedExpense.data.id
 
     const makeSettlement = (id: string) => ({
       id,
@@ -124,17 +191,55 @@ test('serializes competing settlement inserts and confirmation', async () => {
       receiver.rpc('confirm_settlement', { p_settlement_id: pendingId }),
       payer.from('settlements').insert(makeSettlement(crypto.randomUUID())),
     ])
-    expect([firstConfirmation, competingConfirmation].filter((result) => !result.error)).toHaveLength(1)
-    expect([firstConfirmation, competingConfirmation].filter((result) => result.error)).toHaveLength(1)
+    expect(
+      [firstConfirmation, competingConfirmation].filter((result) => !result.error),
+    ).toHaveLength(1)
+    expect(
+      [firstConfirmation, competingConfirmation].filter((result) => result.error),
+    ).toHaveLength(1)
     expect(competingCreate.error).not.toBeNull()
   } catch (error) {
     failure = error
   }
 
   if (groupId) {
+    let settlements: { id: string }[] = []
     try {
-      const cleanup = await payer.from('groups').delete().eq('id', groupId)
-      if (cleanup.error) throw cleanup.error
+      const { data, error } = await payer.from('settlements').select('id').eq('group_id', groupId)
+
+      if (error) throw error
+      settlements = data ?? []
+    } catch (error) {
+      failure ??= error
+    }
+
+    for (const settlement of settlements) {
+      try {
+        const { error } = await payer.rpc('delete_settlement', {
+          p_settlement_id: settlement.id,
+        })
+        if (error) throw error
+      } catch (error) {
+        failure ??= error
+      }
+    }
+
+    if (expenseId) {
+      try {
+        const { error: expenseError } = await payer.rpc('delete_expense', {
+          p_expense_id: expenseId,
+        })
+        if (expenseError) throw expenseError
+      } catch (error) {
+        failure ??= error
+      }
+    }
+
+    try {
+      const { error: groupError } = await payer.rpc('delete_group', {
+        p_group_id: groupId,
+      })
+      if (groupError) throw groupError
     } catch (error) {
       failure ??= error
     }
