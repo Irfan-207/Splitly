@@ -561,6 +561,19 @@ export async function updateOwnProfile(
 
 export const PROFILE_PHOTO_MAX_BYTES = 5 * 1024 * 1024
 
+export async function removeProfilePhoto(userId: string): Promise<void> {
+  const client = requireSupabaseClient()
+  const path = `${userId}/avatar`
+  const { error: removeError } = await client.storage.from('profile-photos').remove([path])
+  if (removeError) throw removeError
+
+  const { error: profileError } = await client
+    .from('profiles')
+    .update({ avatar_url: null })
+    .eq('id', userId)
+  if (profileError) throw profileError
+}
+
 export async function uploadProfilePhoto(userId: string, file: File): Promise<string> {
   const allowedTypes = ['image/jpeg', 'image/png', 'image/webp']
   if (!allowedTypes.includes(file.type)) {
