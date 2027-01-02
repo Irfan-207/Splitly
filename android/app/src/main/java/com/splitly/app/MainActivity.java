@@ -1,5 +1,6 @@
 package com.splitly.app;
 
+import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import androidx.activity.EdgeToEdge;
@@ -16,15 +17,14 @@ public class MainActivity extends BridgeActivity {
         EdgeToEdge.enable(this);
 
         View content = findViewById(android.R.id.content);
+        content.setBackgroundColor(Color.parseColor("#F4F6F3"));
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
             Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-            Insets keyboard = insets.getInsets(WindowInsetsCompat.Type.ime());
-            view.setPadding(nav.left, 0, nav.right, Math.max(nav.bottom, keyboard.bottom));
+            boolean keyboardOpen = insets.isVisible(WindowInsetsCompat.Type.ime());
+            view.setPadding(nav.left, 0, nav.right, keyboardOpen ? 0 : nav.bottom);
 
-            // The space is handled here, so don't let the page add it again.
             return new WindowInsetsCompat.Builder(insets)
                 .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.NONE)
-                .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
                 .build();
         });
     }
