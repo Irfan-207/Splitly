@@ -1,5 +1,9 @@
+import { Browser } from '@capacitor/browser'
+import { Capacitor } from '@capacitor/core'
 import { requireSupabaseClient } from './supabaseClient'
 import { getErrorMessage } from '../utils/errors'
+
+const nativeAuthCallbackUrl = 'com.splitly.app://auth/callback'
 
 export function getAuthErrorMessage(error: unknown): string {
   const fallback = 'The authentication request could not be completed'
@@ -33,7 +37,7 @@ export async function signUpWithPassword(
 
 export async function sendPasswordReset(email: string): Promise<void> {
   const { error } = await requireSupabaseClient().auth.resetPasswordForEmail(email, {
-    redirectTo: window.location.origin,
+    redirectTo: Capacitor.isNativePlatform() ? nativeAuthCallbackUrl : window.location.origin,
   })
   if (error) throw error
 }
@@ -46,10 +50,14 @@ export async function updatePassword(password: string): Promise<void> {
 export async function signInWithGoogle(): Promise<void> {
   const { data, error } = await requireSupabaseClient().auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: window.location.origin },
+    options: {
+      redirectTo: Capacitor.isNativePlatform() ? nativeAuthCallbackUrl : window.location.origin,
+      skipBrowserRedirect: Capacitor.isNativePlatform(),
+    },
   })
   if (error) throw error
   if (!data.url) throw new Error('Supabase did not return a Google OAuth redirect URL')
+  if (Capacitor.isNativePlatform()) await Browser.open({ url: data.url })
 }
 
 export async function signOut(): Promise<void> {

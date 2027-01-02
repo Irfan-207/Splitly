@@ -35,6 +35,7 @@ in English and Bangla, and financial amounts are calculated in integer paisa.
 - [Technology stack](#technology-stack)
 - [Architecture and data](#architecture-and-data)
 - [Getting started](#getting-started)
+- [Android app and APK distribution](#android-app-and-apk-distribution)
 - [Environment variables](#environment-variables)
 - [Database workflow](#database-workflow)
 - [Testing and quality checks](#testing-and-quality-checks)
@@ -88,7 +89,7 @@ The screenshots below show the running application with fictional sample data.
 
 | Area                 | Technologies                                                 |
 | -------------------- | ------------------------------------------------------------ |
-| Frontend             | React 19, TypeScript, Vite                                   |
+| Frontend             | React 19, TypeScript, Vite, Capacitor for Android            |
 | Backend and database | Supabase, PostgreSQL, Supabase Storage                       |
 | Authentication       | Supabase Auth (email/password; Google OAuth is configurable) |
 | Shared state         | Zustand                                                      |
@@ -126,6 +127,7 @@ stored locally in the browser.
 ### Prerequisites
 
 - Node.js 22 and npm.
+- Node.js 24 or newer to run the Capacitor 9 CLI (`npm run cap:sync`).
 - Docker, running locally, for the Supabase local stack.
 - Supabase CLI.
 
@@ -187,22 +189,91 @@ when finished:
 supabase stop
 ```
 
+## Android app and APK distribution
+
+The Android app wraps the same Vite/React application; it does not use a
+separate frontend. Capacitor sync builds the web app and copies `dist/` into the
+Android project:
+
+```powershell
+npm run cap:sync
+```
+
+No Android Studio or Android SDK is needed on a developer's computer. The
+`Android APK` GitHub Actions workflow installs Java 21 and Android SDK 37 on a
+hosted Ubuntu runner, builds a debug APK, and uploads it as the
+`splitly-android-debug` artifact. It runs on pull requests to `main`, pushes to
+`main` and `feature/android-apk`, or when manually dispatched. The debug APK
+is at `android/app/build/outputs/apk/debug/app-debug.apk` in the workflow
+workspace.
+
+To publish an installable signed APK, configure repository Actions secrets and
+push a `v*` tag. The `Android Release` workflow builds the release APK and
+creates a GitHub Release with the asset named `Splitly.apk`. The website checks
+the latest public GitHub Release and only shows its circular download button
+when that APK asset exists. The asset is hosted on GitHub Releases rather than
+in the Vercel deployment. New releases replace the target automatically as
+long as the asset remains named `Splitly.apk`. To use another GitHub repository,
+set `VITE_ANDROID_RELEASE_API_URL` in Vercel's project environment and redeploy.
+
+Set the repository Actions variables `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` to the same public client configuration used by the
+website. These values are included in the web bundle and are not secrets; never
+use a Supabase service-role key. The workflows fail clearly when either variable
+is missing rather than producing an APK without a working Supabase client.
+
+Create a release keystore on a trusted machine with a standalone JDK (Android
+Studio and the Android SDK are not needed):
+
+```powershell
+keytool -genkeypair -v -keystore splitly-release.jks -alias splitly -keyalg RSA -keysize 2048 -validity 10000
+```
+
+Keep the keystore and passwords backed up securely. Convert the keystore to
+Base64 on Windows:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("splitly-release.jks"))
+```
+
+Add these repository Actions secrets under **Settings → Secrets and variables
+→ Actions**: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`. Never commit the keystore or
+paste the secret values into source code or issues. The release workflow fails
+before building if a required signing secret is missing.
+
+After adding the secrets and public Actions variables, publish a version tag to
+start a signed release build:
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+For Google sign-in and password-recovery callbacks in the Android app, add
+`com.splitly.app://auth/callback` to the Supabase Auth redirect URL allowlist.
+The existing Google provider configuration and Supabase OAuth callback remain
+unchanged.
+
 ## Environment variables
 
 | Variable                           | Required for               | Purpose                               | Example placeholder                     |
 | ---------------------------------- | -------------------------- | ------------------------------------- | --------------------------------------- |
 | `VITE_SUPABASE_URL`                | App runtime                | Supabase project API URL              | `http://127.0.0.1:54321`                |
 | `VITE_SUPABASE_ANON_KEY`           | App runtime                | Public anon/publishable client key    | `your-supabase-anon-or-publishable-key` |
+| `VITE_ANDROID_RELEASE_API_URL`     | Website build              | Public GitHub API endpoint for the latest APK release | `https://api.github.com/repos/Irfan-207/Splitly/releases/latest` |
 | `E2E_EMAIL`                        | Playwright E2E             | Test payer/account email              | `test-user@example.invalid`             |
 | `E2E_PASSWORD`                     | Playwright E2E             | Password for the test account         | `your-test-only-password`               |
 | `E2E_SETTLEMENT_RECEIVER_EMAIL`    | Settlement concurrency E2E | Second local test account email       | `test-receiver@example.invalid`         |
 | `E2E_SETTLEMENT_RECEIVER_PASSWORD` | Settlement concurrency E2E | Password for the second account       | `your-test-only-password`               |
 | `E2E_SUPABASE_TEST_ONLY`           | Settlement concurrency E2E | Explicit opt-in guard; must be `true` | `true`                                  |
 
-Only the first two variables are used by the app. E2E values are read by
-Playwright from the process environment; setting them in `.env.local` alone does
-not automatically export them to the Playwright process. Use dedicated,
-disposable test accounts and a local test database for browser tests.
+The first three variables are public frontend build/runtime configuration; the
+Android workflows take the first two from repository Actions variables. E2E
+values are read by Playwright from the process environment; setting them in
+`.env.local` alone does not automatically export them to the Playwright
+process. Use dedicated, disposable test accounts and a local test database for
+browser tests.
 
 ## Database workflow
 
@@ -253,20 +324,20 @@ npm run test:e2e
 E2E tests require credentials for a test Supabase instance. The expense flow
 expects an account with an existing group. The settlement concurrency test is
 restricted to a local Supabase instance, requires two test users, and requires
-`E2E_SUPABASE_TEST_ONLY=true`. **Known test limitation:** that test currently
-uses the legacy `save_expense` RPC arguments and direct group-table deletion;
-those calls need to be updated for the current versioned expense RPC and
-`delete_group` operation before the concurrency E2E test can pass against the
-latest migrations.
+`E2E_SUPABASE_TEST_ONLY=true`. It creates or verifies the accepted-friendship
+prerequisite and uses protected cleanup RPCs for its test data.
 
-The GitHub Actions workflow runs `npm ci`, lint, unit tests, and the production
-build on pushes and pull requests to `main`. It does not run database or
-Playwright tests.
+GitHub Actions runs lint, unit tests, the production build, and the local
+Supabase pgTAP database tests on pushes and pull requests to `main`. A separate
+Android workflow builds the APK on cloud runners; see
+[Android app and APK distribution](#android-app-and-apk-distribution).
 
 ## Project structure
 
 ```text
 .
+├── android/                     # Capacitor Android project and Gradle wrapper
+├── assets/                      # Source image for generated Android icon/splash assets
 ├── e2e/                         # Playwright browser tests
 ├── public/                      # Static public assets
 ├── src/
@@ -285,7 +356,9 @@ Playwright tests.
 │   ├── config.jsonc             # Local Supabase configuration
 │   └── schema.sql               # Consolidated schema reference
 ├── tests/                       # Vitest unit tests
+├── .github/workflows/           # Web/database CI and Android build/release workflows
 ├── .env.example                 # Frontend environment variable names
+├── capacitor.config.ts          # Capacitor app identity and native plugin config
 ├── package.json                 # Scripts and dependencies
 └── vite.config.ts               # Vite configuration
 ```

@@ -15,6 +15,7 @@ import { t } from '../../i18n'
 import { useAppStore } from '../../store/appStore'
 import type { Person } from '../../types'
 import { Avatar } from '../common/Avatar'
+import AndroidDownloadButton from '../common/AndroidDownloadButton'
 
 type AppHeaderProps = {
   currentProfile: Person
@@ -37,6 +38,7 @@ export default function AppHeader({ currentProfile, unreadNotifications }: AppHe
           <CircleDollarSign size={20} />
         </div>
         <span>Splitly</span>
+        <AndroidDownloadButton />
       </div>
       <nav className="desktop-main-nav">
         <NavLink
