@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react'
-import { Bell, ChevronRight, LogOut, Moon, Save, Settings, Sun, WalletCards } from 'lucide-react'
+import { Bell, ChevronRight, LogOut, Moon, Save, Settings, Sun, Trash2, WalletCards } from 'lucide-react'
 import { t } from '../../i18n'
 import { Avatar } from '../../components/common/Avatar'
 import { useAppStore } from '../../store/appStore'
@@ -7,6 +7,7 @@ import { getErrorMessage } from '../../utils/errors'
 import { signOut } from '../../services/authService'
 import {
   PROFILE_PHOTO_MAX_BYTES,
+  removeProfilePhoto,
   updateOwnProfile,
   uploadProfilePhoto,
 } from '../../services/appDataService'
@@ -66,6 +67,29 @@ export default function ProfilePage() {
       })
     } catch (photoError) {
       setError(getErrorMessage(photoError, 'Unable to save profile photo'))
+    } finally {
+      setPhotoBusy(false)
+    }
+  }
+
+  const deleteProfilePhoto = async () => {
+    if (!currentUser || !profile?.avatarUrl || busy || photoBusy) return
+    setPhotoBusy(true)
+    setError('')
+    try {
+      await removeProfilePhoto(currentUser.id)
+      setProfiles((previous) =>
+        previous.map((person) =>
+          person.id === currentUser.id ? { ...person, avatarUrl: null } : person,
+        ),
+      )
+      notify(language === 'bn' ? 'প্রোফাইল ছবি সরানো হয়েছে' : 'Profile photo removed')
+      void refreshData(currentUser.id).catch((refreshError) => {
+        const message = getErrorMessage(refreshError, '')
+        notify(message ? `Photo removed, but refresh failed: ${message}` : 'Photo removed, but could not refresh data')
+      })
+    } catch (photoError) {
+      setError(getErrorMessage(photoError, 'Unable to remove profile photo'))
     } finally {
       setPhotoBusy(false)
     }
@@ -171,6 +195,18 @@ export default function ProfilePage() {
           >
             {photoBusy ? t(language, 'savingPhoto') : t(language, 'changePhoto')}
           </button>
+          {profile?.avatarUrl && (
+            <button
+              type="button"
+              className="small-button"
+              style={{ marginTop: 8, marginLeft: 8, color: '#b54c4c' }}
+              onClick={() => void deleteProfilePhoto()}
+              disabled={busy || photoBusy}
+            >
+              <Trash2 size={14} />
+              {language === 'bn' ? 'ছবি সরান' : 'Remove photo'}
+            </button>
+          )}
           <input
             ref={photoInputRef}
             id="profile-photo"
