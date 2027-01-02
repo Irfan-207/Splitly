@@ -10,6 +10,7 @@ import {
 } from '../../services/authService'
 import { isSupabaseConfigured } from '../../services/supabaseClient'
 import { useAppStore } from '../../store/appStore'
+import AndroidDownloadButton from '../../components/common/AndroidDownloadButton'
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'recovery'
 
@@ -113,6 +114,7 @@ export default function AuthPage({ passwordRecovery = false }: { passwordRecover
             <CircleDollarSign size={22} />
           </div>
           <strong>Splitly</strong>
+          <AndroidDownloadButton />
         </div>
         <button
           className="auth-language"

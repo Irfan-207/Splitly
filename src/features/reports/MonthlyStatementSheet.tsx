@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core'
+import { Directory, Filesystem } from '@capacitor/filesystem'
+import { Share } from '@capacitor/share'
 import { motion } from 'framer-motion'
 import { Download, Share2, X } from 'lucide-react'
 import { t } from '../../i18n'
@@ -46,10 +49,43 @@ export default function MonthlyStatementSheet() {
   const downloadPdf = async () => {
     try {
       const blob = await createMonthlyStatementPdf(summary, profiles)
+      const fileName = `Splitly-${statementMonth}-statement.pdf`
+      if (Capacitor.isNativePlatform()) {
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onerror = () => reject(reader.error || new Error('Unable to read the PDF'))
+          reader.onload = () => {
+            if (typeof reader.result !== 'string') {
+              reject(new Error('Unable to encode the PDF'))
+              return
+            }
+            const encoded = reader.result.split(',')[1]
+            if (!encoded) {
+              reject(new Error('Unable to encode the PDF'))
+              return
+            }
+            resolve(encoded)
+          }
+          reader.readAsDataURL(blob)
+        })
+        const { uri } = await Filesystem.writeFile({
+          path: fileName,
+          data: base64,
+          directory: Directory.Cache,
+        })
+        await Share.share({
+          title: fileName,
+          text: language === 'bn' ? 'Splitly মাসিক বিবরণী' : 'Splitly monthly statement',
+          url: uri,
+          dialogTitle: language === 'bn' ? 'বিবরণী শেয়ার করুন' : 'Share statement PDF',
+        })
+        return
+      }
+
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `Splitly-${statementMonth}-statement.pdf`
+      link.download = fileName
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -68,7 +104,13 @@ export default function MonthlyStatementSheet() {
   const shareStatement = async () => {
     const text = `${monthLabel} - Splitly: ${currency(total)} across ${monthExpenses.length} expenses`
     try {
-      if (navigator.share)
+      if (Capacitor.isNativePlatform()) {
+        await Share.share({
+          title: 'Monthly financial statement',
+          text,
+          dialogTitle: language === 'bn' ? 'বিবরণী শেয়ার করুন' : 'Share statement',
+        })
+      } else if (navigator.share)
         await navigator.share({
           title: 'Monthly financial statement',
           text,
